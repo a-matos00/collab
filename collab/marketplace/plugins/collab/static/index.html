@@ -1,0 +1,1293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>collab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+<style>
+  /* Graphite ramp, one accent (amber), green and red only for live/done and errors. Sizes 12/13/14/16/20,
+     weights 400/500, radius 8 (controls) / 12 (cards) / 16 (dialogs), 4px spacing grid. */
+  :root {
+    --sunken: #0f0f10;
+    --bg: #141415;
+    --panel: #19191b;
+    --raised: #232325;
+    --raised-hover: #2a2a2d;
+    --line: rgba(237, 237, 237, .08);
+    --line-strong: rgba(237, 237, 237, .14);
+    --text: #ededed;
+    --muted: #a1a1a6;
+    --faint: #85858b;
+    --accent: #e3a857;
+    --accent-line: rgba(227, 168, 87, .45);
+    --ok: #4cc38a;
+    --danger: #e5484d;
+    /* the four voices of a chat */
+    --me: #8fa8d8;
+    --them: #8fbf9f;
+    --my-agent: #d9a866;
+    --their-agent: #d98a80;
+    --sans: 'IBM Plex Sans', system-ui, sans-serif;
+    --mono: 'IBM Plex Mono', ui-monospace, monospace;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    color-scheme: dark;
+    scrollbar-color: var(--raised) transparent;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 14px/20px var(--sans);
+    display: grid; grid-template-rows: auto 1fr;
+  }
+  button, select, textarea, input { font: inherit; color: inherit; }
+  button, a, input, textarea { transition: color 150ms var(--ease), background-color 150ms var(--ease), border-color 150ms var(--ease); }
+  [hidden] { display: none !important; }
+  a { color: inherit; }
+  svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  :focus-visible { outline: 2px solid rgba(237, 237, 237, .5); outline-offset: 2px; }
+
+  /* ---------- header ---------- */
+  header { display: flex; align-items: center; gap: 24px; height: 48px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--sunken); }
+  .brand { font-weight: 500; font-size: 16px; }
+  #nav { display: flex; gap: 4px; }
+  #nav a { display: flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 8px; color: var(--muted); text-decoration: none; }
+  #nav a:hover { color: var(--text); }
+  #nav a.active { color: var(--text); background: var(--raised); }
+  #me { font-family: var(--mono); font-size: 13px; color: var(--muted); margin-left: auto; }
+  #error { color: var(--danger); font-size: 13px; }
+
+  .count-bubble {
+    display: inline-block; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; margin-left: 8px;
+    background: var(--accent); color: var(--sunken); font-size: 12px; font-weight: 500; line-height: 16px; text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .bell-btn { position: relative; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; background: none; border: 0; border-radius: 8px; color: var(--muted); cursor: pointer; }
+  .bell-btn:hover, #bell.open .bell-btn { color: var(--text); background: var(--raised); }
+  .bell-count { position: absolute; top: 0; right: -4px; margin-left: 0; }
+
+  /* ---------- menus ---------- */
+  .menu { position: relative; }
+  .menu-list {
+    display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; min-width: 100%;
+    background: var(--panel); border: 1px solid var(--line-strong); border-radius: 12px; padding: 4px;
+  }
+  .menu.open .menu-list { display: block; animation: menu-in 180ms var(--ease); }
+  @keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
+  .menu-list button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; text-align: left; background: none; border: 0; border-radius: 8px; padding: 0 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .menu-list button:hover, .menu-list button.current { background: var(--raised); color: var(--text); }
+  #bell .notif-list { left: auto; right: 0; width: min(384px, calc(100vw - 32px)); max-height: 70vh; overflow-y: auto; }
+  .notif-list .notif { display: block; height: auto; white-space: normal; padding: 8px 12px; line-height: 20px; }
+  .notif-list .notif.unread { color: var(--text); }
+  .notif-list .notif.unread::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: 2px; }
+  .notif .when { display: block; font: 12px/16px var(--mono); color: var(--faint); margin-top: 4px; }
+  .notif-empty { padding: 8px 12px; color: var(--faint); }
+
+  /* pickers: our replacement for native selects */
+  .picker > .menu-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px 0 12px; background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); cursor: pointer; text-align: left; }
+  .picker > .menu-btn:hover { border-color: rgba(237, 237, 237, .24); }
+  .picker > .menu-btn span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker > .menu-btn .icon { color: var(--faint); }
+  .picker .menu-list { max-height: 240px; overflow-y: auto; }
+
+  /* ---------- controls ---------- */
+  textarea, input { background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 12px; }
+  input { height: 32px; min-width: 0; }
+  textarea { width: 100%; resize: vertical; min-height: 40px; }
+  textarea:hover, input:hover { border-color: rgba(237, 237, 237, .24); }
+  textarea:focus, input:focus { outline: none; border-color: rgba(237, 237, 237, .4); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px;
+    background: var(--raised); border: 1px solid var(--line); border-radius: 8px; color: var(--text); cursor: pointer; white-space: nowrap; text-decoration: none;
+  }
+  .btn:hover { background: var(--raised-hover); }
+  .btn:active { transform: scale(.98); }
+  .btn.small { height: 28px; padding: 0 12px; font-size: 13px; }
+  .btn:disabled { opacity: .5; cursor: default; transform: none; }
+  .btn.primary { background: var(--text); border-color: var(--text); color: var(--sunken); font-weight: 500; }
+  .btn.primary:hover { background: #ffffff; }
+  .btn.danger { color: var(--danger); }
+  .keys { display: inline-flex; gap: 2px; margin-left: 4px; }
+  kbd { display: inline-block; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px; border: 1px solid currentColor; font: 11px/14px var(--mono); text-align: center; opacity: .6; }
+
+  /* ---------- shared ---------- */
+  .view { min-height: 0; }
+  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+  .dot.live { background: var(--ok); }
+  .muted { color: var(--muted); }
+  .faint { color: var(--faint); }
+  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .col { min-height: 0; overflow-y: auto; }
+  .new-mark { color: var(--text); font-size: 12px; margin-left: 8px; }
+  .earlier { display: flex; justify-content: center; padding: 8px 24px; }
+  .cards-head { display: flex; justify-content: flex-end; padding: 0 0 8px; }
+  .c-me { color: var(--me); } .c-them { color: var(--them); }
+  .c-my-agent { color: var(--my-agent); } .c-their-agent { color: var(--their-agent); }
+
+  /* ---------- chats view ---------- */
+  #chatsView { display: grid; grid-template-columns: 280px 1fr 280px; }
+  body:not(.v-chats) #chatsView, body:not(.v-tasks) #tasksView, body:not(.v-agents) #agentsView { display: none; }
+  #list { border-right: 1px solid var(--line); background: var(--sunken); padding: 8px; }
+  #view { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  aside { border-left: 1px solid var(--line); background: var(--sunken); }
+  @media (max-width: 1000px) {
+    body { height: auto; }
+    #chatsView { grid-template-columns: 1fr; }
+    #list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
+    #view { min-height: 60vh; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+  }
+
+  .pair, .card {
+    position: relative; display: block; width: 100%; text-align: left; background: none; border: 0;
+    border-radius: 8px; padding: 8px 12px; margin-bottom: 2px; cursor: pointer;
+  }
+  .pair:hover, .card:hover { background: var(--panel); }
+  .pair.selected, .card.active { background: var(--raised); }
+  .pair.needs-me::before, .pair.new::before, .card.new::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--accent); }
+  .pair.new::before, .card.new::before { background: var(--muted); }
+  .pair-top { display: flex; align-items: center; gap: 8px; }
+  .pair-name { flex: 1; min-width: 0; }
+  .pair-sub { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--faint); }
+  .pair-sub .status { margin-left: auto; flex: none; }
+  .action { color: var(--accent); }
+  .waiting, .ignored { color: var(--muted); }
+  .ignore { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .ignore:hover { color: var(--text); }
+
+  .chat-head { display: flex; align-items: center; height: 48px; padding: 0 24px; gap: 12px; border-bottom: 1px solid var(--line); }
+  .chat-head:empty { display: none; }
+  .chat-head .name { font-weight: 500; font-size: 16px; }
+  .head-agent { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+
+  #sideTabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
+  #sideTabs button { flex: 1; height: 32px; background: none; border: 0; border-radius: 8px; color: var(--muted); cursor: pointer; }
+  #sideTabs button:hover { color: var(--text); }
+  #sideBlock[data-tab="files"] #sideTabs [data-tab="files"],
+  #sideBlock[data-tab="comments"] #sideTabs [data-tab="comments"],
+  #sideBlock[data-tab="agents"] #sideTabs [data-tab="agents"] { background: var(--raised); color: var(--text); }
+  #sideBlock:not([data-tab="files"]) [data-pane="files"],
+  #sideBlock:not([data-tab="comments"]) [data-pane="comments"],
+  #sideBlock:not([data-tab="agents"]) [data-pane="agents"] { display: none; }
+  #chatComments .comment { padding: 8px 16px; }
+  #chatCommentForm { padding: 8px 16px; }
+  .side-pane { padding: 8px 0; }
+  .side-agent { padding: 8px 16px; }
+  .side-agent + .side-agent { border-top: 1px solid var(--line); }
+  .add-agent { display: grid; gap: 8px; }
+  .add-agent .btn { justify-self: start; }
+  .modes { display: flex; gap: 2px; margin-top: 8px; padding: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .modes button { flex: 1; height: 24px; background: none; border: 0; border-radius: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .modes button:hover { color: var(--text); }
+  .modes button.current { background: var(--raised); color: var(--text); }
+  .side-agent .mode { display: block; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--faint); }
+
+  #chat { padding: 8px 0 16px; }
+  .line { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 8px 24px; }
+  .line-time { color: var(--faint); font: 12px/20px var(--mono); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .line-name { font-weight: 500; font-size: 13px; }
+  .line-sub { color: var(--faint); font-weight: 400; margin-left: 8px; font-size: 12px; }
+  .line-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .line.system .line-text { font-size: 13px; }
+  .unread-divider { display: flex; align-items: center; gap: 12px; padding: 8px 24px; color: var(--accent); font-size: 12px; line-height: 16px; }
+  .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--accent-line); }
+
+  .md { overflow-wrap: anywhere; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 8px 0; }
+  .md code { font: 13px var(--mono); background: var(--raised); padding: 0 4px; border-radius: 4px; }
+  .md pre { background: var(--sunken); border: 1px solid var(--line); padding: 12px; border-radius: 8px; overflow-x: auto; }
+  .md pre code { background: none; padding: 0; }
+  .md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+  .md th, .md td { border: 1px solid var(--line-strong); padding: 4px 8px; text-align: left; }
+  .md th { color: var(--muted); font-weight: 500; }
+  .md a { color: var(--text); text-decoration-color: var(--faint); text-underline-offset: 2px; }
+
+  #bar { border-top: 1px solid var(--line); padding: 16px 24px; display: flex; gap: 8px; align-items: flex-end; }
+  #bar:empty { display: none; }
+  #bar textarea { flex: 1; }
+  #bar .buttons { display: grid; gap: 8px; }
+  #bar .buttons .btn { justify-content: space-between; }
+
+  .file { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 16px; font-size: 13px; }
+  .file a, .file .folder-name { color: var(--text); font-family: var(--mono); text-decoration: none; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file a:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 2px; }
+  .file .author { color: var(--faint); font-size: 12px; }
+  .file.folder { cursor: pointer; }
+  .file:hover { background: var(--panel); }
+  .file .icon { color: var(--faint); }
+  .add-file { margin: 8px 16px; display: inline-block; }
+
+  /* ---------- tasks view ---------- */
+  #tasksView { display: grid; grid-template-columns: 280px 1fr; }
+  #cards { border-right: 1px solid var(--line); background: var(--sunken); overflow-y: auto; padding: 8px; }
+  @media (max-width: 1000px) {
+    #tasksView { grid-template-columns: 1fr; }
+    #cards { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
+  }
+  .card-name { font-weight: 500; }
+  .card-sub { font-size: 12px; line-height: 16px; color: var(--faint); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  #task { overflow-y: auto; padding: 32px; }
+  #task > * { max-width: 800px; }
+  .task-head { display: flex; align-items: center; gap: 12px; }
+  .task-head h1 { font-size: 20px; line-height: 28px; font-weight: 500; margin: 0; flex: 1; }
+  .task-meta { font-size: 13px; color: var(--faint); margin-top: 4px; }
+  .section { margin-top: 32px; }
+  .section-head { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .section-head .btn { margin-left: auto; }
+  .section-head .btn + .btn { margin-left: 0; }
+  .section-head .count { color: var(--faint); font-variant-numeric: tabular-nums; }
+  .prose { white-space: pre-wrap; }
+  .prose.md { white-space: normal; }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 0; font-size: 14px; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .picker { flex: 1; min-width: 0; }
+  .member { font-size: 12px; line-height: 16px; color: var(--faint); margin: 16px 0 4px; }
+  .member:first-child { margin-top: 0; }
+  .view-title { font-size: 20px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; }
+  .view-meta { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .view-section { margin-top: 24px; }
+  .edit-area { display: grid; gap: 8px; }
+  .task-add { display: flex; gap: 8px; margin-top: 16px; }
+  .task-files .file { padding-right: 0; }
+  .task-files .file:hover { background: none; }
+  .edit-area .buttons { display: flex; gap: 8px; justify-content: flex-end; }
+  .comment { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .comment .who { font-size: 12px; line-height: 16px; color: var(--faint); margin-bottom: 2px; }
+  .comment-form { margin-top: 8px; }
+
+  /* ---------- context view ---------- */
+  #ctxDialog { width: min(960px, calc(100vw - 32px)); }
+  #ctx { display: grid; grid-template-rows: auto 1fr; height: min(720px, calc(100vh - 160px)); overflow: hidden; }
+  .ctx-head { padding: 0 0 16px; border-bottom: 1px solid var(--line); }
+  .ctx-head h1 { font-size: 20px; line-height: 28px; font-weight: 500; margin: 0; }
+  .ctx-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin-top: 12px; font-size: 13px; }
+  .ctx-facts dt { color: var(--faint); }
+  .ctx-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .ctx-facts .mono { font-family: var(--mono); }
+  #ctxLog { overflow-y: auto; padding: 16px 0 0; }
+  .agent-card[data-ctx] { cursor: pointer; }
+  .agent-card[data-ctx]:hover { background: var(--raised); }
+
+  .ctx-tool summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .ctx-tool pre { font: 12px/18px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow-y: auto; }
+  .ctx-empty { color: var(--faint); padding: 32px; }
+  #ctxLog .mono { font-family: var(--mono); font-size: 13px; }
+
+  /* ---------- agents view ---------- */
+  #agentsView { padding: 32px; overflow-y: auto; }
+  #agentList { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .agent-card {
+    display: flex; flex-direction: column; gap: 8px; min-width: 0;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px;
+  }
+  .agent-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .agent-card .agent-name { font-weight: 500; }
+  .agent-card .title { font-size: 13px; color: var(--muted); }
+  .agent-card .meta { font: 12px/16px var(--mono); color: var(--faint); }
+  .agent-card .btn { align-self: flex-start; margin-top: auto; }
+  .agent-empty { color: var(--faint); }
+
+  /* ---------- dialogs ---------- */
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 16px; padding: 24px; width: min(480px, calc(100vw - 32px)); overflow: visible; }
+  dialog[open] { animation: menu-in 220ms var(--ease); }
+  dialog::backdrop { background: rgba(0, 0, 0, .6); }
+  .dialog-title { font-size: 16px; line-height: 24px; font-weight: 500; margin-bottom: 8px; overflow-wrap: anywhere; }
+  .dialog-sub { font-size: 13px; color: var(--muted); margin: -4px 0 8px; overflow-wrap: anywhere; }
+  .dialog-label { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  dialog form { display: grid; gap: 8px; }
+  dialog input, dialog textarea { width: 100%; }
+  .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .jira-row { display: flex; gap: 8px; align-items: center; }
+  .jira-row .grow { flex: 1; min-width: 0; }
+  .jira-key { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  .jira-key a { color: inherit; }
+  .unread-mark { color: var(--accent); font-size: 12px; margin-left: auto; flex: none; }
+  #teamDialog { width: min(640px, calc(100vw - 32px)); }
+  .warnings { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 20; padding: 12px 16px; border-radius: 12px;
+    background: #2a1517; border: 1px solid var(--danger); color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+  .device { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 13px; padding-left: 16px; }
+  .device .fp { font-family: var(--mono); color: var(--muted); }
+  .device .warn, .warn { color: var(--danger); }
+  .invite-link { font: 12px/18px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; overflow-wrap: anywhere; user-select: all; }
+  .gate { max-width: 480px; margin: 64px auto; padding: 0 16px; display: grid; gap: 12px; }
+  .gate h1 { font-size: 20px; line-height: 28px; font-weight: 500; margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">collab</span>
+  <nav id="nav"><a href="#" data-view="chats">Chats</a><a href="#" data-view="tasks">Tasks</a><a href="#" data-view="agents">Agents</a></nav>
+  <span id="error"></span>
+  <span id="me"></span>
+  <button class="btn small" type="button" id="teamOpen">Team</button>
+  <button class="btn small" type="button" id="jiraOpen">Jira</button>
+  <div id="bell" class="menu">
+    <button class="bell-btn menu-btn" type="button" title="Notifications"><svg class="icon" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><span class="count-bubble bell-count" hidden></span></button>
+    <div class="menu-list notif-list" id="notifList"></div>
+  </div>
+</header>
+
+<div id="warnings" class="warnings" hidden></div>
+
+<!-- chats -->
+<div id="chatsView" class="view">
+  <div id="list" class="col"></div>
+  <div id="view">
+    <div class="chat-head" id="chatHead"></div>
+    <div id="chat" class="col"></div>
+    <div id="bar"></div>
+  </div>
+  <aside class="col">
+    <div id="sideBlock" data-tab="files" hidden>
+      <nav id="sideTabs"><button type="button" data-tab="files">Files</button><button type="button" data-tab="comments">Comments</button><button type="button" data-tab="agents">Agents</button></nav>
+      <div class="side-pane" data-pane="files">
+        <div id="chatFiles"></div>
+        <div class="add-file menu">
+          <button type="button" class="btn menu-btn"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Add file</button>
+          <div class="menu-list"><button type="button" data-add-file="chat" data-kind="files">Files</button><button type="button" data-add-file="chat" data-kind="folder">Folder</button></div>
+        </div>
+      </div>
+      <div class="side-pane" data-pane="comments">
+        <div id="chatComments"></div>
+        <form id="chatCommentForm" class="edit-area"><textarea id="chatComment" rows="2" placeholder="Comment in Jira"></textarea>
+          <div class="buttons"><button class="btn primary" id="chatCommentPost">Comment</button></div></form>
+      </div>
+      <div class="side-pane" data-pane="agents">
+        <div id="chatAgents"></div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- tasks -->
+<div id="tasksView" class="view">
+  <div id="cards"></div>
+  <div id="task"></div>
+</div>
+
+<!-- agents -->
+<div id="agentsView" class="view">
+  <div id="agentList"></div>
+</div>
+
+<!-- an agent's published context, opened from its card in agents -->
+<dialog id="ctxDialog">
+  <div id="ctx"></div>
+  <div class="dialog-buttons"><button class="btn" type="button" id="ctxClose">Close</button></div>
+</dialog>
+
+<input type="file" id="fileInput" multiple hidden>
+
+<!-- the team's Jira site and the tickets that become tasks; each member's gateway polls them with their own Jira
+     API token, kept in this laptop's keychain and never sent to the collab server -->
+<dialog id="jiraDialog">
+  <form method="dialog" id="jiraForm">
+    <div class="dialog-title">Jira</div>
+    <div class="dialog-sub" id="jiraStatus"></div>
+    <div class="dialog-label">Jira site</div>
+    <input id="jiraSite" placeholder="https://yourcompany.atlassian.net" autocomplete="off">
+    <div class="dialog-label">Tickets that become tasks (JQL)</div>
+    <input id="jiraJql" placeholder="project = PROJ" autocomplete="off">
+    <div class="dialog-label">Your Jira API token · <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">create one</a></div>
+    <input id="jiraToken" type="password" autocomplete="off">
+    <div class="dialog-buttons">
+      <button class="btn" value="cancel" formnovalidate>Close</button>
+      <button class="btn primary" type="button" id="jiraSave">Save connection</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- the team: members, their devices with key fingerprints, invites, removal; other teams; joining -->
+<dialog id="teamDialog">
+  <div id="teamBody"></div>
+  <div class="dialog-buttons"><button class="btn" type="button" id="teamClose">Close</button></div>
+</dialog>
+
+<dialog id="confirmDialog">
+  <form method="dialog">
+    <div class="dialog-title" id="confirmTitle"></div>
+    <div class="dialog-sub" id="confirmText"></div>
+    <div class="dialog-buttons">
+      <button class="btn" value="cancel">Cancel</button>
+      <button class="btn primary" value="ok" id="confirmOk"></button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const params = new URLSearchParams(location.search);
+// The signed-in developer's account id, from the gateway's state (Atlassian sign-in).
+let me = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const time = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const md = (s) => (window.marked && window.DOMPurify)
+  ? DOMPurify.sanitize(marked.parse(String(s ?? '')))
+  : `<div class="line-text">${esc(s)}</div>`;
+// Line icons (lucide), 16px, stroke 1.5, in the color of their text.
+const ICONS = {
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  folderOpen: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+};
+const icon = (name) => `<svg class="icon" viewBox="0 0 24 24">${ICONS[name]}</svg>`;
+const keys = (...k) => `<span class="keys">${k.map((x) => `<kbd>${x}</kbd>`).join('')}</span>`;
+// Picker: our replacement for a native select. Its value is in data-value; choosing an option fires "pick".
+const picker = (id, options, value) => `<div class="menu picker" id="${id}" data-value="${esc(value)}">
+    <button type="button" class="menu-btn"><span>${esc(options.find(([v]) => v === value)?.[1] ?? '')}</span>${icon('chevron')}</button>
+    <div class="menu-list">${options.map(([v, l]) => `<button type="button" data-pick="${esc(v)}"${v === value ? ' class="current"' : ''}>${esc(l)}</button>`).join('')}</div>
+  </div>`;
+document.addEventListener('click', (e) => {
+  const option = e.target.closest('[data-pick]');
+  const p = option?.closest('.picker');
+  if (!p) return;
+  p.dataset.value = option.dataset.pick;
+  p.querySelector('.menu-btn span').textContent = option.textContent;
+  p.querySelectorAll('[data-pick]').forEach((o) => o.classList.toggle('current', o === option));
+  p.dispatchEvent(new CustomEvent('pick', { bubbles: true }));
+});
+// Confirmation in our own dialog; resolves true when confirmed.
+function confirmAction(title, text, ok) {
+  $('confirmTitle').textContent = title;
+  $('confirmText').textContent = text;
+  $('confirmText').hidden = !text;
+  $('confirmOk').textContent = ok;
+  $('confirmDialog').returnValue = '';
+  $('confirmDialog').showModal();
+  return new Promise((resolve) => $('confirmDialog').addEventListener('close', () => resolve($('confirmDialog').returnValue === 'ok'), { once: true }));
+}
+const dot = (live) => `<span class="dot${live ? ' live' : ''}" title="${live ? 'open on its owner\'s machine' : 'closed'}"></span>`;
+
+let state = null;
+let view = 'chats';
+let selected = null; // task whose chat is open
+let openTask = null; // task id shown in the tasks view
+const typed = {}; // text typed into the message box, per chat
+
+async function post(route, body) {
+  const r = await fetch(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await r.json();
+  $('error').textContent = r.ok ? '' : (typeof data.detail === 'string' ? data.detail : `request failed (${r.status})`);
+  return r.ok ? data : null;
+}
+
+// ---------- model ----------
+
+const agent = (id) => state.sessions[id];
+const agentName = (id) => agent(id)?.name ?? 'removed agent';
+const task = (id) => state.tasks.find((t) => t.id === id);
+// Archived tasks (their tickets were deleted in Jira or left the team's query) are hidden unless shown.
+let showArchived = false;
+const visible = (t) => showArchived || !t.archived;
+const myChats = () => state.tasks.filter((t) => t.members.includes(me) && visible(t));
+const selectedChat = () => myChats().find((t) => t.id === selected);
+const uname = (id) => state.users[id]?.name ?? id;
+const seen = (id) => (state.seen ?? []).includes(id);
+const markSeen = (ids) => ids.length && post('/api/seen', { ids });
+const unreadIn = (t) => t.chat.unread;
+const lastAt = (t) => t.chat.entries.at(-1)?.at ?? t.createdAt;
+const paused = (t) => t.jira?.done || t.archived;
+const jiraKey = (t) => (t.jira ? `<span class="jira-key"><a href="${esc(t.jira.url)}" target="_blank">${esc(t.jira.key)}</a> · ${esc(t.jira.status ?? '')}${t.archived ? ' · archived' : ''}${paused(t) ? ' · publishing paused' : ''}</span>` : '');
+// Names in chats: me blue, other developers green, my AI orange, theirs red.
+const nameClass = (e) => (e.by === me ? (e.ai ? 'c-my-agent' : 'c-me') : (e.ai ? 'c-their-agent' : 'c-them'));
+const entryName = (e) => (e.ai ? (e.by === me ? 'Your AI' : `${uname(e.by)}'s AI`) : (e.by === me ? 'You' : uname(e.by)));
+
+// ---------- chats view: one chat per task, for all its members ----------
+
+function renderList() {
+  const chats = myChats().sort((a, b) => lastAt(b) - lastAt(a));
+  $('list').innerHTML = chats.map((t) => {
+    const unread = unreadIn(t);
+    return `<button class="pair${t.id === selected ? ' selected' : ''}${unread ? ' new' : ''}" data-id="${t.id}">
+        <div class="pair-top"><span class="pair-name ellipsis">${esc(t.name)}</span>${unread ? `<span class="unread-mark">${unread}</span>` : ''}</div>
+        <div class="pair-sub"><span class="ellipsis">${t.jira ? `${esc(t.jira.key)} · ` : ''}${plural(t.members.length, 'member')} · ${time(lastAt(t))}</span></div>
+      </button>`;
+  }).join('') || '<div class="agent-empty" style="padding:8px">No tasks yet. Tasks come from the team\'s Jira tickets.</div>';
+}
+
+function line(t, name, body, { cls = '', sub = '', system = false } = {}) {
+  return `<div class="line${system ? ' system' : ''}">
+      <div class="line-time">${t ? time(t) : ''}</div>
+      <div>${name ? `<div class="line-name ${cls}">${esc(name)}${sub ? `<span class="line-sub">${esc(sub)}</span>` : ''}</div>` : ''}${body}</div>
+    </div>`;
+}
+
+// The state has a chat's latest page (t.chat.entries, starting at position t.chat.offset of t.chat.total). Older
+// pages loaded with "Show earlier messages" are kept here with the positions they start at, and joined with the
+// latest page as long as the two meet (more new messages than a page between two loads start the chat over).
+const earlier = {}; // task id -> { offset, entries }
+function chatEntries(t) {
+  const e = earlier[t.id], { offset, entries } = t.chat;
+  if (!e || e.offset + e.entries.length < offset) { delete earlier[t.id]; return { offset, entries }; }
+  return (earlier[t.id] = { offset: e.offset, entries: e.entries.slice(0, offset - e.offset).concat(entries) });
+}
+async function showEarlier(id) {
+  const t = task(id);
+  const shown = t && chatEntries(t);
+  if (!shown?.offset) return;
+  const r = await fetch(`/api/tasks/${encodeURIComponent(id)}/chat?before=${shown.offset}`);
+  const page = await r.json().catch(() => ({}));
+  if (!r.ok) { $('error').textContent = typeof page.detail === 'string' ? page.detail : `request failed (${r.status})`; return; }
+  earlier[id] = { offset: page.offset, entries: page.entries.concat(shown.entries) };
+  const chat = $('chat'), fromBottom = chat.scrollHeight - chat.scrollTop;
+  render();
+  chat.scrollTop = chat.scrollHeight - fromBottom; // keep the messages in view where they were
+}
+$('chat').addEventListener('click', (e) => {
+  const id = e.target.closest('[data-earlier]')?.dataset.earlier;
+  if (id) showEarlier(id);
+});
+
+// The unread line sits before the first message from someone else that was unread when the chat was opened.
+// It stays there after the chat is read, until the chat is left or newer messages arrive after reading.
+// Positions count from the chat's first message.
+let divider = { chat: null, at: 0, count: 0, consumed: false };
+const fromOthers = (e) => e.by !== me || e.ai;
+function updateDivider(t) {
+  const total = t.chat.total, read = t.chat.read?.[me] ?? total;
+  if (divider.chat !== t.id || (divider.consumed && read < total)) divider = { chat: t.id, at: read, count: 0, consumed: false };
+  if (divider.consumed) return;
+  const shown = chatEntries(t);
+  divider.count = divider.at < shown.offset ? t.chat.unread
+    : shown.entries.filter((e, i) => shown.offset + i >= divider.at && fromOthers(e)).length;
+}
+
+const ASK_STATUS = { requested: 'starting…', running: 'answering…', failed: 'failed' };
+
+function renderChat(t) {
+  updateDivider(t);
+  const { offset, entries } = chatEntries(t);
+  const firstUnread = divider.count ? entries.findIndex((e, i) => offset + i >= divider.at && fromOthers(e)) : -1;
+  let html = offset ? `<div class="earlier"><button class="btn small" type="button" data-earlier="${t.id}">Show earlier messages (${offset})</button></div>` : '';
+  for (const [i, e] of entries.entries()) {
+    if (i === firstUnread) html += `<div class="unread-divider">${divider.count} unread ${divider.count === 1 ? 'message' : 'messages'}</div>`;
+    let sub = e.ask ? `for ${e.by === me ? 'your' : 'their'} AI` : '';
+    if (e.ask && ASK_STATUS[e.status]) sub += ` · ${ASK_STATUS[e.status]}${e.status === 'failed' && e.error ? `: ${e.error}` : ''}`;
+    const body = e.ai ? `<div class="md">${md(e.text)}</div>` : `<div class="line-text">${esc(e.text)}</div>`;
+    html += line(e.at, entryName(e), body, { cls: nameClass(e), sub });
+  }
+  return entries.length ? html : '<div class="ctx-empty">No messages yet. Ask AI to have a fresh Claude on your machine answer from the context of all agents in this task.</div>';
+}
+
+// Send writes to the task's members; Ask AI asks your own AI. Enter repeats the last choice.
+let lastTarget = 'send';
+
+function renderBar(t) {
+  const bar = $('bar');
+  const key = t ? t.id : '';
+  if (bar.dataset.for === key) return; // keep typed text and focus
+  bar.dataset.for = key;
+  if (!t) { bar.innerHTML = ''; return; }
+  bar.innerHTML = `
+    <textarea id="input" rows="2" placeholder="Message"></textarea>
+    <div class="buttons">
+      <button class="btn primary" data-target="send">Send${keys('Alt', 'K')}</button>
+      <button class="btn" data-target="ask" title="A fresh Claude on your machine answers from the context of all agents in this task">Ask AI${keys('Alt', 'J')}</button>
+    </div>`;
+  const input = $('input');
+  if (typed[t.id] !== undefined) input.value = typed[t.id];
+  input.oninput = () => (typed[t.id] = input.value);
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); bar.querySelector(`[data-target="${lastTarget}"]`).click(); }
+    // Alt+J asks AI, Alt+K sends (unassigned in Firefox and Chrome).
+    const shortcut = e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && { KeyJ: 'ask', KeyK: 'send' }[e.code];
+    if (shortcut) { e.preventDefault(); bar.querySelector(`[data-target="${shortcut}"]`).click(); }
+  };
+}
+
+function renderChatView() {
+  const t = selectedChat();
+  $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}` : '';
+  const chat = $('chat');
+  const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
+  chat.innerHTML = t ? renderChat(t) : '';
+  if (atBottom) chat.scrollTop = chat.scrollHeight;
+  renderBar(t);
+
+  $('sideBlock').hidden = !t;
+  if (t) {
+    $('chatFiles').innerHTML = fileRows(t);
+    $('chatComments').innerHTML = t.jira ? (commentRows(t) || '<div class="side-agent faint">No comments yet.</div>') : '';
+    $('chatComment').placeholder = t.jira ? `Comment on ${t.jira.key} in Jira` : '';
+    $('chatCommentForm').hidden = !t.jira;
+    // The task's agents: whose they are, whether open, whether publishing. Not while a picker in it is open.
+    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = t.agents.map((id) => {
+      const a = agent(id);
+      const stateText = !a?.shared ? 'not shared' : a.paused || paused(t) ? 'publishing paused' : 'publishing';
+      return `<div class="side-agent" data-ctx="${id}"><div class="head-agent">${dot(a?.live)}
+          <span class="ellipsis"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}</span></span></div></div>`;
+    }).join('') + addAgentRow(t);
+  }
+}
+
+// Conversations join a task only by being linked to its ticket in Claude Code.
+function addAgentRow(t) {
+  if (!t.members.includes(me) || t.agents.length) return '';
+  return `<div class="side-agent faint">No agents yet. In Claude Code started with collab, link a conversation to ${t.jira?.key ? esc(t.jira.key) : "this task's ticket"}.</div>`;
+}
+
+// The Jira ticket's comments, oldest first.
+const commentRows = (t) => t.comments.map((c) => `<div class="comment"><div class="who">${esc(c.author)} · ${day(c.createdAt)} ${time(c.createdAt)}</div><div class="prose">${esc(c.text)}</div></div>`).join('');
+
+// Comment on a task's Jira ticket; true when it was posted.
+async function addComment(taskId, text) {
+  if (!(await post(`/api/tasks/${taskId}/comments`, { text }))) return false;
+  await refresh();
+  return true;
+}
+
+// Task files (the Jira ticket's attachments, opened from Jira) as a tree: a name with slashes (from a folder upload) is a path of folders. Folders start closed.
+const openFolders = new Set(); // "taskId/folder/path"
+function fileRows(t, base = 16) {
+  const root = { folders: {}, files: [] };
+  for (const f of Object.values(t?.files ?? {})) {
+    const parts = f.name.split('/');
+    let node = root;
+    for (const dir of parts.slice(0, -1)) node = node.folders[dir] ??= { folders: {}, files: [] };
+    node.files.push({ ...f, base: parts.at(-1) });
+  }
+  const indent = (depth) => `style="padding-left:${base + depth * 16}px"`;
+  const rows = (node, path, depth) => [
+    ...Object.keys(node.folders).sort().map((dir) => {
+      const key = `${t.id}/${path}${dir}`;
+      const open = openFolders.has(key);
+      return `<div class="file folder" data-folder="${esc(key)}" ${indent(depth)}>${icon(open ? 'folderOpen' : 'folder')}<span class="folder-name">${esc(dir)}</span></div>`
+        + (open ? rows(node.folders[dir], `${path}${dir}/`, depth + 1) : '');
+    }),
+    ...node.files.sort((a, b) => a.base.localeCompare(b.base)).map((f) =>
+      `<div class="file" ${indent(depth)}>${icon('file')}<a href="${esc(f.url)}" target="_blank" rel="noopener" title="Open in Jira">${esc(f.base)}</a><span class="author">${esc(f.author)}</span></div>`),
+  ].join('');
+  return rows(root, '', 0);
+}
+document.addEventListener('click', (e) => {
+  const key = e.target.closest('[data-folder]')?.dataset.folder;
+  if (!key) return;
+  openFolders.has(key) ? openFolders.delete(key) : openFolders.add(key);
+  render();
+});
+
+function selectChat(id) {
+  if (id !== selected) $('chatComment').value = ''; // a comment draft belongs to its chat
+  selected = id;
+  setView('chats');
+  $('chat').scrollTop = $('chat').scrollHeight;
+  $('chat').querySelector('.unread-divider')?.scrollIntoView({ block: 'start' });
+  $('input')?.focus();
+}
+
+// The chat is read once the developer interacts with it: scrolling, clicking or typing (not the page's own scrolling).
+let readPending = null;
+async function markChatRead() {
+  const t = view === 'chats' && selectedChat();
+  if (!t) return;
+  divider.consumed = divider.chat === t.id;
+  const unread = (t.chat.read?.[me] ?? 0) < t.chat.total
+    || state.notifications.some((n) => n.task === t.id && n.kind === 'message' && !n.read);
+  if (!unread || readPending === t.id) return;
+  readPending = t.id;
+  await post(`/api/tasks/${t.id}/chat/read`, {});
+  readPending = null;
+}
+for (const type of ['wheel', 'touchstart', 'mousedown', 'keydown']) $('view').addEventListener(type, markChatRead, { passive: true });
+
+// ---------- tasks view ----------
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function renderTasks() {
+  const tasks = state.tasks.filter(visible).sort((a, b) => b.updatedAt - a.updatedAt);
+  if (openTask && !tasks.some((t) => t.id === openTask)) openTask = null;
+  const archived = state.tasks.filter((t) => t.archived).length;
+  $('cards').innerHTML = (archived ? `<div class="cards-head"><button class="btn small" type="button" data-archived>${showArchived ? 'Hide' : 'Show'} archived (${archived})</button></div>` : '')
+    + tasks.map((t) => {
+    const fresh = !seen(t.id) && !t.members.includes(me) && !t.archived;
+    return `<button class="card${t.id === openTask ? ' active' : ''}${fresh ? ' new' : ''}" data-task="${t.id}">
+        <div class="card-name ellipsis">${esc(t.name)}${fresh ? '<span class="new-mark">New</span>' : ''}${t.archived ? '<span class="new-mark faint">Archived</span>' : ''}</div>
+        <div class="card-sub">${plural(t.members.length, 'member')} · ${plural(t.agents.length, 'agent')} · ${plural(t.chat.total, 'message')}</div>
+      </button>`;
+  }).join('');
+  // Re-rendering would take the cursor out of a field being typed in.
+  const active = document.activeElement;
+  if ($('task').contains(active) && ['INPUT', 'TEXTAREA'].includes(active.tagName)) return;
+  if ($('task').querySelector('.menu.open')) return; // a picker is open
+  renderTask();
+}
+
+function renderTask() {
+  const t = openTask && task(openTask);
+  if (!t) { $('task').innerHTML = ''; return; }
+  const member = t.members.includes(me);
+  const myShared = Object.values(state.sessions).filter((s) => s.owner === me && s.shared);
+  const myAssigned = t.agents.filter((id) => agent(id)?.owner === me);
+  // The ticket's description, from Jira.
+  const description = t.description
+    ? `<div class="section"><div class="section-head">Description</div><div class="prose">${esc(t.description)}</div></div>` : '';
+
+  // Agents assigned to the task, by member.
+  let agents = '';
+  for (const user of t.members) {
+    const theirs = t.agents.filter((id) => agent(id)?.owner === user);
+    agents += `<div class="member">${user === me ? 'You' : esc(uname(user))}</div>`;
+    agents += theirs.map((id) => {
+      const action = user === me
+        ? `<button class="btn small" data-unassign="${id}">Remove</button>`
+        : '';
+      return `<div class="row">${dot(agent(id)?.live)}<span class="grow ellipsis ${user === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span>${agent(id)?.shared ? '' : '<span class="faint">Not shared</span>'}${action}</div>`;
+    }).join('');
+    if (user === me) {
+      const assignable = myShared.filter((s) => !t.agents.includes(s.id));
+      if (assignable.length) {
+        agents += `<div class="row">${picker('assignAgent', assignable.map((s) => [s.id, s.name]), assignable[0].id)}<button class="btn small" data-assign="1">Assign</button></div>`;
+      } else if (!myShared.length) {
+        agents += '<div class="row faint">Link a conversation to a ticket in Claude Code first</div>';
+      }
+    }
+  }
+
+  $('task').innerHTML = `
+    <div class="task-head"><h1>${esc(t.name)}</h1>${member ? '<button class="btn" data-open-chat="1">Open chat</button>' : '<button class="btn primary" data-join="1">Join</button>'}</div>
+    ${jiraKey(t)}
+    <div class="task-meta">Created by ${esc(t.createdBy)} · ${day(t.createdAt)} · ${t.members.map((u) => esc(uname(u))).join(', ')}</div>
+    ${description}
+    <div class="section"><div class="section-head">Agents</div>${agents}</div>
+    <div class="section"><div class="section-head">Files${member ? '<button type="button" class="btn small" data-add-file="task">Upload</button>' : ''}</div>
+      <div class="task-files">${fileRows(t, 0)}</div></div>
+    ${t.jira ? `<div class="section"><div class="section-head">Jira comments<span class="count">${t.comments.length || ''}</span></div>
+      ${commentRows(t)}
+      ${member ? `<div class="edit-area comment-form"><textarea id="commentText" rows="3" placeholder="Comment on ${esc(t.jira.key)} in Jira"></textarea>
+        <div class="buttons"><button class="btn primary" data-comment="1">Comment</button></div></div>` : ''}</div>` : ''}`;
+  if ($('commentText')) {
+    $('commentText').value = commentDraft;
+    $('commentText').oninput = () => (commentDraft = $('commentText').value);
+  }
+}
+let commentDraft = ''; // the comment being written in the open task, kept across re-renders
+function openTaskView(id) {
+  openTask = id;
+  commentDraft = '';
+  if (id && !seen(id)) markSeen([id]);
+  renderTasks();
+}
+
+// ---------- agents view ----------
+
+// Only this developer's conversations linked to a ticket, shared or not; others on this laptop are never listed.
+function renderAgents() {
+  const updated = (s) => s.context?.updatedAt ?? s.registeredAt;
+  const mine = Object.values(state.sessions).filter((s) => s.owner === me).sort((a, b) => updated(b) - updated(a));
+  $('agentList').innerHTML = mine.map((s) => {
+    const tickets = state.tasks.filter((t) => t.agents.includes(s.id)).map((t) => t.jira?.key || t.name);
+    return `<div class="agent-card${s.shared ? ' shared' : ''}" data-ctx="${s.id}" title="Show what it published">
+        <div class="agent-card-head">${dot(s.live)}<div class="agent-name ellipsis${s.shared ? ' c-my-agent' : ''}">${esc(s.name)}</div></div>
+        <div class="title ellipsis">${esc(tickets.join(', '))}</div>
+        <div class="meta ellipsis" title="${esc(s.id)}">${esc((s.folder || '').split('/').pop())} · ${day(updated(s))} ${time(updated(s))}</div>
+        ${s.shared ? `<button class="btn small" data-unshare="${s.id}">Unshare</button>` : `<button class="btn small" data-share="${s.id}">Share</button>`}
+      </div>`;
+  }).join('') || '<div class="agent-empty">No linked conversations. In Claude Code started with collab, link a conversation to a Jira ticket.</div>';
+}
+
+// ---------- context view ----------
+
+// The agent whose context is shown in the context dialog, and its conversation as loaded so far (the server stores
+// it append-only per generation, so later updates load only the new bytes).
+let ctxOpen = null;
+let ctxLoaded = { id: null, generation: null, chunks: 0, lastEnd: 0, data: '', info: null };
+
+const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+function openContext(id) {
+  ctxOpen = id;
+  ctxRendered = '';
+  $('ctx').innerHTML = '';
+  $('ctxDialog').showModal();
+  loadContext();
+}
+
+// One condensed record (the developer's prompt, the agent's answer, an edited file, an error, a summary) as a line.
+function ctxLines(r, agentLabel) {
+  const t = r.t ? Date.parse(r.t) / 1000 : null;
+  if (r.role === 'developer') return line(t, 'You', `<div class="line-text">${esc(r.text)}</div>`, { cls: 'c-me' });
+  if (r.role === 'agent') return line(t, agentLabel, `<div class="md">${md(r.text)}</div>`, { cls: 'c-my-agent' });
+  if (r.role === 'edit') return line(t, '', `<div class="line-text muted">edited <span class="mono">${esc(r.text)}</span></div>`);
+  if (r.role === 'error') return line(t, '', `<details class="ctx-tool"><summary>${esc(r.text.split('\n')[0])}</summary><pre>${esc(r.text)}</pre></details>`);
+  if (r.role === 'summary') return line(t, 'Summary', `<div class="md">${md(r.text)}</div>`, { cls: 'muted' });
+  return '';
+}
+
+async function loadContext() {
+  const s = ctxOpen && state.sessions[ctxOpen];
+  if (!s) { renderContext(); return; }
+  const c = s.context;
+  const same = ctxLoaded.id === s.id && c && ctxLoaded.generation === c.generation && ctxLoaded.chunks <= c.chunks;
+  if (!same) ctxLoaded = { id: s.id, generation: c?.generation ?? null, chunks: 0, lastEnd: 0, data: '', info: null };
+  if (c && (!same || ctxLoaded.chunks < c.chunks || !ctxLoaded.info)) {
+    const r = await fetch(`/api/sessions/${s.id}/context?${new URLSearchParams({ since: ctxLoaded.chunks, after: ctxLoaded.lastEnd })}`);
+    if (!r.ok || ctxLoaded.id !== s.id) return;
+    const info = await r.json();
+    if (info.generation !== ctxLoaded.generation || info.since !== ctxLoaded.chunks) {
+      if (info.since !== 0) { ctxLoaded = { id: s.id, generation: info.generation, chunks: 0, lastEnd: 0, data: '', info: null }; return loadContext(); }
+      ctxLoaded = { id: s.id, generation: info.generation, chunks: 0, lastEnd: 0, data: '', info: null };
+    }
+    ctxLoaded.data += info.data;
+    ctxLoaded.chunks = info.chunks;
+    ctxLoaded.lastEnd = info.lastEnd;
+    ctxLoaded.info = info;
+  }
+  renderContext();
+}
+
+// Rendered only when something shown changed, so opened tool details stay open across other updates.
+let ctxRendered = '';
+function renderContext() {
+  const s = ctxOpen && state.sessions[ctxOpen];
+  if (!s) {
+    $('ctx').innerHTML = '<div class="ctx-empty">Not shared: nothing is published.</div>';
+    ctxRendered = '';
+    return;
+  }
+  const c = s.context;
+  const key = JSON.stringify([s.id, s.name, s.shared, s.revokedAt, c, ctxLoaded.id, ctxLoaded.chunks]);
+  if (key === ctxRendered) return;
+  ctxRendered = key;
+  const facts = [
+    ['Status', s.shared ? '<span style="color: var(--ok)">Shared</span>' : '<span style="color: var(--danger)">Private</span>'],
+    ['Folder', `<span class="mono">${esc(s.folder ?? '')}</span>`],
+    ['Last update', c ? `${day(c.updatedAt)} ${time(c.updatedAt)}` : 'none yet'],
+  ];
+  if (c) {
+    facts.push(['Transcript', kb(c.bytes)]);
+    facts.push(['Code', c.commit ? `<span class="mono">${esc(c.commit)}</span> at <span class="mono">${esc(c.ref)}</span> on <span class="mono">${esc(c.remote ?? '')}</span>` : 'no code mirror (the project has no origin remote)']);
+  }
+  const log = $('ctxLog');
+  const atBottom = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const scrollTop = log?.scrollTop;
+  const lines = ctxLoaded.id === s.id ? ctxLoaded.data.split('\n').filter(Boolean).map((l) => {
+    try { return ctxLines(JSON.parse(l), s.name); } catch { return ''; }
+  }).join('') : '';
+  $('ctx').innerHTML = `
+    <div class="ctx-head"><h1>${esc(s.name)}</h1>
+      <dl class="ctx-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>
+    <div id="ctxLog">${lines || '<div class="ctx-empty">No conversation uploaded yet.</div>'}</div>`;
+  const next = $('ctxLog');
+  next.scrollTop = atBottom ? next.scrollHeight : scrollTop;
+}
+
+// ---------- rendering ----------
+
+function renderNav() {
+  const newTasks = state.tasks.filter((t) => !seen(t.id) && !t.members.includes(me)).length;
+  const chatNotifs = state.notifications.filter((n) => n.kind === 'message' && !n.read).length;
+  document.querySelectorAll('#nav a').forEach((a) => {
+    a.classList.toggle('active', a.dataset.view === view);
+    const bubble = a.dataset.view === 'chats' && chatNotifs;
+    const count = a.dataset.view === 'tasks' ? newTasks : 0;
+    a.innerHTML = `${a.dataset.view[0].toUpperCase()}${a.dataset.view.slice(1)}${bubble ? `<span class="count-bubble">${bubble > 99 ? '99+' : bubble}</span>` : ''}${count ? `<span class="new-mark">${count}</span>` : ''}`;
+  });
+}
+
+// Notifications: the bell has those not about a chat (chat notifications are counted on "chats" and read by
+// reading the chat). Opening the list marks them read; the ones that were unread stay highlighted while it is open.
+let shownUnread = new Set();
+function renderNotifications() {
+  const list = state.notifications.filter((n) => n.kind !== 'message');
+  const unread = list.filter((n) => !n.read).length;
+  const count = $('bell').querySelector('.bell-count');
+  count.hidden = !unread;
+  count.textContent = unread > 99 ? '99+' : unread;
+  $('notifList').innerHTML = list.map((n) =>
+    `<button type="button" class="notif${n.read && !shownUnread.has(n.id) ? '' : ' unread'}" data-notif="${n.id}">${esc(n.text)}<span class="when">${day(n.at)} ${time(n.at)}</span></button>`).join('')
+    || '<div class="notif-empty">No notifications</div>';
+}
+$('bell').querySelector('.bell-btn').addEventListener('click', () => {
+  if (!state || $('bell').classList.contains('open')) return; // runs before the menu opens
+  shownUnread = new Set(state.notifications.filter((n) => n.kind !== 'message' && !n.read).map((n) => n.id));
+  renderNotifications();
+  if (shownUnread.size) post('/api/notifications/read', {});
+});
+$('notifList').onclick = (e) => {
+  const n = state.notifications.find((x) => x.id === e.target.closest('[data-notif]')?.dataset.notif);
+  if (!n) return;
+  $('bell').classList.remove('open');
+  if (n.task && n.kind === 'message' && myChats().some((t) => t.id === n.task)) selectChat(n.task);
+  else if (n.task && task(n.task)) { setView('tasks'); openTaskView(n.task); }
+};
+
+function render() {
+  renderNotifications();
+  renderNav();
+  if (view === 'chats') { renderList(); renderChatView(); }
+  if (view === 'tasks') renderTasks();
+  if (view === 'agents') renderAgents();
+  if ($('ctxDialog').open) loadContext();
+}
+
+function setView(v) {
+  view = v;
+  document.body.className = `v-${v}`;
+  if (state) render();
+}
+
+// Updates come from live events and from the page's own actions; only the newest response is rendered. A refresh
+// overtaken by a newer one resolves when that one does, so callers always continue with the state loaded.
+let refreshSeq = 0;
+let latestRefresh = null;
+function refresh() {
+  const seq = ++refreshSeq;
+  latestRefresh = (async () => {
+    const r = await fetch('/api/state');
+    const next = await r.json().catch(() => ({}));
+    if (seq !== refreshSeq) return latestRefresh;
+    if (r.status === 401) { showGate('signin', next.detail); return; }
+    if (!r.ok) { $('error').textContent = typeof next.detail === 'string' ? next.detail : `request failed (${r.status})`; return; }
+    state = next;
+    me = state.me.id;
+    if (!state.team) { showGate('team'); return; }
+    hideGate();
+    $('me').textContent = `${state.me.name} · ${state.team.name}`;
+    $('warnings').hidden = !state.warnings.length;
+    $('warnings').textContent = state.warnings.length
+      ? `Some team data failed its checks and is not shown (changed on the server or written outside the team): ${state.warnings.join('; ')}` : '';
+    render();
+  })();
+  return latestRefresh;
+}
+
+// ---------- actions: chats ----------
+
+$('nav').onclick = (e) => {
+  const v = e.target.closest('a')?.dataset.view;
+  if (!v) return;
+  e.preventDefault();
+  setView(v);
+};
+
+$('list').onclick = (e) => {
+  const b = e.target.closest('.pair');
+  if (b) selectChat(b.dataset.id);
+};
+
+$('chatAgents').onclick = async (e) => {
+  const id = e.target.closest('[data-ctx]')?.dataset.ctx;
+  if (id) openContext(id);
+};
+
+$('bar').onclick = async (e) => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  const { target } = button.dataset;
+  if (!target) return;
+  const text = $('input').value.trim();
+  if (!text) return;
+  lastTarget = target;
+  button.disabled = true;
+  const ok = await post(`/api/tasks/${selected}/chat`, { text, ask: target === 'ask' });
+  if (ok) { delete typed[selected]; $('bar').dataset.for = ''; await refresh(); } else button.disabled = false;
+};
+
+
+// ---------- actions: files ----------
+
+let fileTask = null; // task the chosen file goes to
+document.addEventListener('click', (e) => {
+  const trigger = e.target.closest?.('[data-add-file]');
+  if (!trigger) return;
+  e.preventDefault();
+  fileTask = trigger.dataset.addFile === 'chat' ? selected : openTask;
+  if (!fileTask) return;
+  $('fileInput').webkitdirectory = trigger.dataset.kind === 'folder';
+  $('fileInput').click();
+});
+// A folder's files keep their path inside the folder as their name.
+$('fileInput').onchange = async () => {
+  const files = [...$('fileInput').files];
+  $('fileInput').value = '';
+  if (!files.length || !fileTask) return;
+  for (const file of files) {
+    const name = file.webkitRelativePath || file.name;
+    const r = await fetch(`/api/tasks/${fileTask}/files?${new URLSearchParams({ name })}`, {
+      method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file,
+    });
+    if (!r.ok) {
+      const detail = (await r.json().catch(() => ({}))).detail;
+      $('error').textContent = `${name}: ${typeof detail === 'string' ? detail : `upload failed (${r.status})`}`;
+      break;
+    }
+  }
+  await refresh();
+};
+
+// ---------- actions: tasks ----------
+
+$('chatComment').onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('chatCommentForm').requestSubmit(); }
+};
+let commenting = false; // a chat comment is being posted
+$('chatCommentForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('chatComment').value.trim();
+  if (!text || !selected || commenting) return;
+  commenting = true;
+  $('chatCommentPost').disabled = true;
+  try {
+    if (await addComment(selected, text)) $('chatComment').value = '';
+  } finally {
+    commenting = false;
+    $('chatCommentPost').disabled = false;
+  }
+};
+
+$('sideTabs').onclick = (e) => {
+  const tab = e.target.closest('[data-tab]')?.dataset.tab;
+  if (!tab) return;
+  $('sideBlock').dataset.tab = tab;
+};
+
+$('cards').onclick = (e) => {
+  const card = e.target.closest('.card');
+  if (!card) return;
+  openTaskView(card.dataset.task);
+};
+
+// Dropdown menus: the button toggles its list; any other click closes every open list.
+document.addEventListener('click', (e) => {
+  const menu = e.target.closest('.menu-btn')?.closest('.menu');
+  document.querySelectorAll('.menu.open').forEach((m) => { if (m !== menu) m.classList.remove('open'); });
+  if (menu) menu.classList.toggle('open');
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open'));
+});
+
+$('task').onclick = async (e) => {
+  const d = e.target.closest('button, a')?.dataset ?? {};
+  if (d.join) {
+    if (await post(`/api/tasks/${openTask}/join`, {})) await refresh();
+  } else if (d.assign) {
+    if (await post(`/api/tasks/${openTask}/agents`, { agent: $('assignAgent').dataset.value, assign: true })) await refresh();
+  } else if (d.unassign) {
+    if (!(await confirmAction(`Remove ${agentName(d.unassign)} from this task?`, 'Its chats keep their history', 'Remove'))) return;
+    if (await post(`/api/tasks/${openTask}/agents`, { agent: d.unassign, assign: false })) await refresh();
+  } else if (d.comment) {
+    const text = commentDraft.trim();
+    const button = e.target.closest('button');
+    if (!text || button.disabled) return;
+    button.disabled = true; // one comment per click
+    if (await addComment(openTask, text)) { commentDraft = ''; renderTask(); } else button.disabled = false;
+  } else if (d.openChat) {
+    selectChat(openTask);
+  }
+};
+
+// ---------- actions: context ----------
+
+$('ctxClose').onclick = () => $('ctxDialog').close();
+$('ctxDialog').onclose = () => { ctxOpen = null; };
+
+// ---------- actions: agents ----------
+
+$('agentList').onclick = async (e) => {
+  const { share, unshare } = e.target.dataset;
+  if (share) {
+    const s = state.sessions[share];
+    if (await post('/api/sessions', { id: s.id, name: s.name, folder: s.folder })) await refresh();
+    return;
+  }
+  if (!unshare) {
+    const card = e.target.closest('[data-ctx]');
+    if (card) openContext(card.dataset.ctx);
+    return;
+  }
+  if (!(await confirmAction(`Stop sharing ${agentName(unshare)}?`, 'Its chats stay, but nobody can ask it until you share it again', 'Stop sharing'))) return;
+  if (await post(`/api/sessions/${unshare}/unshare`, {})) await refresh();
+};
+
+// Live updates. The browser stops reconnecting once the server has been unreachable, so reconnect here;
+// every (re)connection starts with an update event, which reloads anything missed meanwhile.
+const RECONNECT_DELAY_MS = 2000;
+function connect() {
+  const events = new EventSource('/api/events');
+  events.onmessage = refresh;
+  // A conversation's context was uploaded: reload when its context is open.
+  events.addEventListener('context', (e) => {
+    if ($('ctxDialog').open && e.data === ctxOpen) refresh();
+  });
+  events.onerror = () => {
+    if (events.readyState === EventSource.CLOSED) setTimeout(connect, RECONNECT_DELAY_MS);
+  };
+}
+
+// ---------- Jira ----------
+
+$('jiraOpen').onclick = () => {
+  const j = state.jira;
+  $('jiraSite').value = j.site ?? '';
+  $('jiraJql').value = j.jql ?? '';
+  $('jiraToken').value = '';
+  $('jiraToken').placeholder = j.hasToken ? 'Saved on this laptop; enter a new one to replace it' : 'Needed on this laptop to read Jira';
+  $('jiraStatus').textContent = !j.connected ? 'Not connected.'
+    : `Connected to ${j.site}${j.error ? ` · last poll failed: ${j.error}` : ''}${j.hasToken ? '' : ' · add your Jira API token to read it from this laptop'}`;
+  $('jiraDialog').showModal();
+};
+$('jiraSave').onclick = async () => {
+  $('jiraSave').disabled = true;
+  const ok = await post('/api/jira', { site: $('jiraSite').value, jql: $('jiraJql').value, token: $('jiraToken').value });
+  $('jiraSave').disabled = false;
+  if (ok) { $('jiraToken').value = ''; $('jiraDialog').close(); await refresh(); }
+};
+
+$('cards').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-archived]')) return;
+  showArchived = !showArchived;
+  render();
+});
+
+// ---------- team ----------
+
+const UNRECOVERABLE = 'If every member loses their keys (all their laptops), the team\'s data cannot be recovered.';
+
+async function renderTeam() {
+  const r = await fetch('/local/team');
+  const t = await r.json();
+  if (!r.ok) { $('teamBody').innerHTML = `<div class="warn">${esc(t.detail ?? 'cannot load the team')}</div>`; return; }
+  const when = (x) => `${day(x)} ${time(x)}`;
+  // Admins grant and revoke admin and remove members and devices; everyone can remove their own other devices.
+  const label = (m) => esc(m.name ?? m.id);
+  const members = t.members.map((m) => `
+    <div class="row"><span class="grow">${label(m)} <span class="faint">${esc(m.email ?? '')}${m.admin ? ' · admin' : ''}</span></span>
+      ${t.admin ? `<button class="btn small" data-admin-user="${esc(m.id)}" data-admin="${m.admin ? '' : '1'}" data-label="${label(m)}">${m.admin ? 'Remove admin' : 'Make admin'}</button>` : ''}
+      ${t.admin && m.id !== t.me ? `<button class="btn small danger" data-remove-user="${esc(m.id)}" data-label="${label(m)}">Remove</button>` : ''}</div>
+    ${m.devices.map((d) => `<div class="device"><span class="grow ellipsis">${esc(d.label)}${d.thisDevice ? ' · this device' : ''}</span>
+      <span class="fp" title="Compare with the fingerprint the device's owner sees">${esc(d.fingerprint)}</span>
+      ${d.trusted ? '' : '<span class="warn">not checked</span>'}
+      ${d.thisDevice || !(t.admin || m.id === t.me) ? '' : `<button class="btn small" data-remove-device="${esc(d.id)}" data-label="${esc(d.label)}">Remove device</button>`}</div>`).join('')}`).join('');
+  const invites = t.invites.map((i) => `<div class="row"><span class="grow">${esc(i.email)} <span class="faint">by ${esc(i.by)} · expires ${when(i.expiresAt)}</span></span>
+      <button class="btn small" data-cancel-invite="${esc(i.id)}">Cancel</button></div>`).join('') || '<div class="faint">No open invites</div>';
+  const others = (state?.teams ?? []).filter((x) => x.id !== t.id);
+  $('teamBody').innerHTML = `
+    <div class="view-title">${esc(t.name)}</div>
+    <div class="view-meta">Key version ${t.keyVersion} · ${UNRECOVERABLE}</div>
+    ${t.untrusted.length ? `<div class="view-section warn">${t.untrusted.length} device(s) on the server failed the checks and are never given the team key. Removing anyone also removes them.</div>` : ''}
+    <div class="view-section"><div class="section-head">Members</div>${members}</div>
+    <div class="view-section"><div class="section-head">Invites</div>${invites}
+      <form id="inviteForm" class="task-add"><input id="inviteEmail" type="email" placeholder="Email of their Atlassian account" required style="flex:1"><button class="btn primary">Invite</button></form>
+      <div id="inviteResult"></div></div>
+    <div class="view-section"><div class="section-head">Other teams</div>
+      ${others.map((x) => `<div class="row"><span class="grow">${esc(x.name)}</span><button class="btn small" data-use-team="${esc(x.id)}">Switch</button></div>`).join('')}
+      ${teamForms()}</div>
+    <div class="view-section"><div class="section-head">Leave or delete</div>
+      <div class="row"><span class="grow faint">Your conversations in this team stop being shared and their context is deleted; your messages stay.</span><button class="btn small" data-leave>Leave team</button></div>
+      ${t.admin ? '<div class="row"><span class="grow faint">Tasks, chats, conversations and context of the whole team are deleted.</span><button class="btn small danger" data-delete-team>Delete team</button></div>' : ''}
+      <div class="row"><span class="grow faint">You leave all your teams, and your conversations, context, name and email are deleted.</span><button class="btn small danger" data-delete-account>Delete my account</button></div></div>`;
+}
+
+const teamForms = () => `
+  <form id="joinForm" class="task-add"><input id="joinLink" placeholder="Invite link (collab-invite:…)" required style="flex:1" autocomplete="off"><button class="btn">Join</button></form>
+  <form id="createTeamForm" class="task-add"><input id="createTeamName" placeholder="New team name" required style="flex:1"><button class="btn">Create team</button></form>
+  <div class="faint">${UNRECOVERABLE}</div>`;
+
+async function local(route, body, method = 'POST') {
+  const r = await fetch(route, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  $('error').textContent = r.ok ? '' : (typeof data.detail === 'string' ? data.detail : `request failed (${r.status})`);
+  if (!r.ok && $('gateError')) $('gateError').textContent = $('error').textContent;
+  return r.ok ? data : null;
+}
+
+$('teamOpen').onclick = () => { $('teamBody').innerHTML = '<div class="faint">Loading…</div>'; $('teamDialog').showModal(); renderTeam(); };
+$('teamClose').onclick = () => $('teamDialog').close();
+$('teamBody').onclick = async (e) => {
+  const d = e.target.closest('button')?.dataset ?? {};
+  if (d.removeUser || d.removeDevice) {
+    const what = d.removeUser ? `Remove ${d.label} from the team?` : `Remove the device ${d.label}?`;
+    if (!(await confirmAction(what, 'A new team key is made for the remaining devices; the removed ones lose access now.', 'Remove'))) return;
+    if (await local('/local/remove', d.removeUser ? { user: d.removeUser } : { device: d.removeDevice })) { await refresh(); renderTeam(); }
+  } else if (d.adminUser) {
+    if (await local('/local/admins', { user: d.adminUser, admin: Boolean(d.admin) })) renderTeam();
+  } else if ('leave' in d) {
+    if (!(await confirmAction('Leave this team?', 'You lose access now. To come back, a member must invite you again.', 'Leave'))) return;
+    if (await local('/local/leave', {})) { $('teamDialog').close(); await refresh(); }
+  } else if ('deleteTeam' in d) {
+    if (!(await confirmAction('Delete this team?', 'Everything in it is deleted for every member. This cannot be undone.', 'Delete team'))) return;
+    if (await local('/local/team/delete', {})) { $('teamDialog').close(); await refresh(); }
+  } else if ('deleteAccount' in d) {
+    if (!(await confirmAction('Delete your account?', 'You leave all your teams and this laptop is signed out. This cannot be undone.', 'Delete account'))) return;
+    if (await local('/local/account/delete', {})) { $('teamDialog').close(); await refresh(); }
+  } else if (d.cancelInvite) {
+    if (await local(`/local/invites/${encodeURIComponent(d.cancelInvite)}`, null, 'DELETE')) renderTeam();
+  } else if (d.useTeam) {
+    if (await local('/local/team', { id: d.useTeam })) { await refresh(); renderTeam(); }
+  }
+};
+document.addEventListener('submit', async (e) => {
+  if (e.target.id === 'inviteForm') {
+    e.preventDefault();
+    const inv = await local('/local/invites', { email: $('inviteEmail').value });
+    if (!inv) return;
+    await renderTeam();
+    $('inviteResult').innerHTML = `<div class="dialog-sub" style="margin-top:8px">Send this link to ${esc(inv.email)} yourself (collab does not send it). It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. They paste it into Join, or run collab join.</div><div class="invite-link">${esc(inv.link)}</div>`;
+  } else if (e.target.id === 'joinForm') {
+    e.preventDefault();
+    if (await local('/local/join', { link: $('joinLink').value })) { await refresh(); if ($('teamDialog').open) renderTeam(); }
+  } else if (e.target.id === 'createTeamForm') {
+    e.preventDefault();
+    if (await local('/local/teams', { name: $('createTeamName').value })) { await refresh(); if ($('teamDialog').open) renderTeam(); }
+  }
+});
+
+// ---------- sign-in and team gate ----------
+
+function showGate(kind, detail) {
+  let gate = $('gate');
+  if (!gate) {
+    gate = document.createElement('div');
+    gate.id = 'gate';
+    gate.className = 'gate';
+    document.body.append(gate);
+  }
+  document.querySelectorAll('header, .view').forEach((x) => (x.hidden = true));
+  gate.innerHTML = kind === 'signin'
+    ? `<h1>Sign in to collab</h1><div class="muted">${esc(detail ?? '')}</div>
+       <div><button class="btn primary" type="button" id="signIn">Sign in with Atlassian</button></div><div id="gateError" class="warn"></div>`
+    : `<h1>Join or create a team</h1><div class="muted">Signed in as ${esc(state.me.name)} (${esc(state.me.email ?? '')}). Ask a teammate for an invite link, or create a team.</div>
+       ${teamForms()}<div id="gateError" class="warn"></div>`;
+  const button = $('signIn');
+  if (button) button.onclick = signIn;
+}
+function hideGate() {
+  $('gate')?.remove();
+  document.querySelectorAll('header, .view').forEach((x) => (x.hidden = false));
+}
+async function signIn() {
+  const login = await local('/local/login', {});
+  if (!login) return;
+  window.open(login.url, '_blank', 'noopener');
+  $('gateError').textContent = '';
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const s = await (await fetch('/local/status')).json();
+    if (s.signedIn) { await refresh(); return; }
+    if (s.login?.state === 'failed') { $('gateError').textContent = s.login.error; return; }
+  }
+}
+
+// A link to a task (?task=, e.g. from its Jira ticket) opens its chat for members, else the task to join it.
+async function start() {
+  await refresh();
+  if (!state?.team) return;
+  const linked = params.get('task');
+  if (linked && myChats().some((t) => t.id === linked)) selectChat(linked);
+  else if (linked && task(linked)) { setView('tasks'); openTaskView(linked); }
+  else setView('chats');
+}
+start();
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "collab",
+  "displayName": "Collab",
+  "version": "0.7.3",
+  "description": "Share Claude Code conversations with your team, pair them, and chat between them",
+  "author": {
+    "name": "collab"
+  },
+  "mcpServers": {
+    "collab": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/mcp_server.py"
+      ]
+    }
+  }
+}

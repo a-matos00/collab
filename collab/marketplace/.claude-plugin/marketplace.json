@@ -1,0 +1,12 @@
+{
+  "name": "collab",
+  "description": "Pair Claude Code conversations of a team",
+  "owner": { "name": "collab" },
+  "plugins": [
+    {
+      "name": "collab",
+      "source": "./plugins/collab",
+      "description": "Share Claude Code conversations with your team, pair them, and chat between them"
+    }
+  ]
+}

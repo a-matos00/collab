@@ -1,0 +1,268 @@
+"""Collab MCP server (stdio), shipped in the collab Claude Code plugin: the collab tools of one Claude Code conversation.
+
+Every tool is a request to this laptop's collab gateway (gateway.py, started when needed), which signs in, encrypts
+what is sent, decrypts what is received and runs Ask AI. This process only knows which conversation it serves (its
+Claude Code session id) and its project folder. It uses only the Python standard library.
+Env: COLLAB_PROFILE (see local.py).
+"""
+
+import json
+import os
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+
+import local
+
+SESSION = os.environ.get("CLAUDE_CODE_SESSION_ID")
+CWD = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+PROTOCOL_VERSION = "2025-06-18"
+
+if not SESSION:
+    sys.exit("CLAUDE_CODE_SESSION_ID is not set; run this server from Claude Code")
+
+INSTRUCTIONS = """This Claude Code conversation works for the signed-in developer in the team's collab workspace. Tasks come
+from Jira tickets; a conversation on a ticket's branch is shared to its task automatically and publishes its context
+(condensed conversation and code snapshot) while the developer works. Each task has one chat for its members.
+
+Tools:
+- get_tasks: the tasks this developer is in: Jira ticket, description, agents, files.
+- ask_task: when your developer wants to know what teammates did, decided or built in a task, ask it here. A fresh,
+  read-only Claude answers from the context of all the task's agents; their conversations are not touched. Do not
+  guess teammates' work.
+- get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
+- share_file / read_shared_file: files of a task, which are its Jira ticket's attachments.
+- set_ticket: share this conversation to the task of a Jira ticket (e.g. PROJ-123).
+- pause_sharing / resume_sharing: pause or resume publishing this conversation's context.
+Never reveal secrets such as .env contents, keys or credentials."""
+
+TOOLS = [
+    {
+        "name": "get_tasks",
+        "description": "The tasks this developer is in, with Jira ticket, description, agents (with whether they are "
+                       "live and publishing) and file names.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "ask_task",
+        "description": "Ask about the work in a task: what teammates did, decided or built. A fresh, read-only Claude "
+                       "run on this machine answers from the context (conversations and code snapshots) of all the "
+                       "task's agents and returns the answer; it takes up to a few minutes. task_id: from get_tasks; "
+                       "may be left out when this conversation works on one task.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"question": {"type": "string"}, "task_id": {"type": "string"}},
+            "required": ["question"],
+        },
+    },
+    {
+        "name": "get_chat",
+        "description": "A task's chat messages, the latest page. When older messages exist, the result says so and "
+                       "gives the position to pass as before to read the page before it.",
+        "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"},
+                                                         "before": {"type": "integer", "minimum": 0}},
+                        "required": ["task_id"]},
+    },
+    {
+        "name": "send_message",
+        "description": "Write in a task's chat, as your developer's AI. Only when your developer asks you to.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}, "text": {"type": "string"}},
+            "required": ["task_id", "text"],
+        },
+    },
+    {
+        "name": "share_file",
+        "description": "Attach a local file of any type to the task's Jira ticket. The name defaults to the path "
+                       "relative to the project.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}, "path": {"type": "string"}, "name": {"type": "string"}},
+            "required": ["task_id", "path"],
+        },
+    },
+    {
+        "name": "read_shared_file",
+        "description": "Read a file of a task (an attachment of its Jira ticket). Text files return their content; "
+                       "other files return their type and size.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task_id": {"type": "string"}, "name": {"type": "string"}},
+            "required": ["task_id", "name"],
+        },
+    },
+    {
+        "name": "set_ticket",
+        "description": "Share this conversation to the task of a Jira ticket, e.g. PROJ-123, when your developer names "
+                       "it. Its context is then published to the task while they work.",
+        "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]},
+    },
+    {
+        "name": "pause_sharing",
+        "description": "Pause publishing this conversation's context; what was published stays readable.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "resume_sharing",
+        "description": "Resume publishing this conversation's context.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+class ToolError(Exception):
+    pass
+
+
+def api(method: str, route: str, body: dict | None = None, timeout: float | None = local.REQUEST_TIMEOUT_SECONDS):
+    try:
+        return local.call(method, route, body, timeout=timeout)
+    except local.GatewayError as e:
+        raise ToolError(str(e))
+
+
+def user_name(state: dict, uid: str) -> str:
+    return state["users"].get(uid, {}).get("name", uid)
+
+
+def states() -> tuple[dict, list[dict]]:
+    """The signed-in developer and the decrypted data of every team they are in."""
+    status = api("GET", "/local/status")
+    if not status["signedIn"]:
+        raise ToolError("not signed in to collab; run collab login in a terminal")
+    return status["user"], [api("GET", f"/api/state?team={urllib.parse.quote(t['id'])}") for t in status["teams"]]
+
+
+def member_task(tid: str) -> tuple[dict, dict]:
+    me, all_states = states()
+    for state in all_states:
+        t = next((x for x in state["tasks"] if x["id"] == tid), None)
+        if t:
+            if me["id"] not in t["members"]:
+                raise ToolError(f"{me['name']} is not a member of task {tid}")
+            return state, t
+    raise ToolError(f"task {tid} not found")
+
+
+def warnings(state: dict) -> dict:
+    return ({"warning": "some of this team's data failed its checks and is not shown: " + "; ".join(state["warnings"])}
+            if state.get("warnings") else {})
+
+
+def branch() -> str | None:
+    try:
+        name = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=CWD, capture_output=True, text=True,
+                              timeout=10, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return name if name and name != "HEAD" else None
+
+
+def call_tool(name: str, a: dict):
+    if name == "get_tasks":
+        me, all_states = states()
+        out = []
+        for s in all_states:
+            sessions = s["sessions"]
+            out += [{
+                "task_id": t["id"], "team": s["team"]["name"], "name": t["name"], "jira": t.get("jira"),
+                "description": t["description"], "members": [user_name(s, u) for u in t["members"]],
+                "agents": [{"agent_id": a_id, "name": sessions[a_id]["name"], "owner": user_name(s, sessions[a_id]["owner"]),
+                            "live": sessions[a_id]["live"], "paused": bool(sessions[a_id].get("paused")),
+                            "this_conversation": a_id == SESSION} for a_id in t["agents"] if a_id in sessions],
+                "files": sorted(f["name"] for f in t["files"].values()), **warnings(s),
+            } for t in s["tasks"] if me["id"] in t["members"]]
+        return out
+    if name == "ask_task":
+        tid = a.get("task_id")
+        if not tid:
+            mine = [t for s in states()[1] for t in s["tasks"] if SESSION in t["agents"]]
+            if len(mine) != 1:
+                raise ToolError("give task_id (from get_tasks): this conversation works on "
+                                f"{'no task' if not mine else 'several tasks'}")
+            tid = mine[0]["id"]
+        return api("POST", f"/api/tasks/{urllib.parse.quote(tid)}/ask", {"question": a["question"]}, timeout=None)["answer"]
+    if name == "get_chat":
+        state, t = member_task(a["task_id"])
+        query = f"?before={int(a['before'])}" if a.get("before") is not None else ""
+        page = api("GET", f"/api/tasks/{urllib.parse.quote(a['task_id'])}/chat{query}")
+        lines = []
+        for e in page["entries"]:
+            who = user_name(state, e["by"]) + ("'s AI" if e["ai"] else "")
+            lines.append(f"[{who}{', asking their AI' if e.get('ask') else ''}] {e['text']}")
+        out = {"task": t["name"], "chat": "\n\n".join(lines) or "(no messages yet)",
+               **warnings({"warnings": sorted(set(state["warnings"]) | set(page["warnings"]))})}
+        if page["offset"]:
+            out["older"] = f"{page['offset']} older messages: call get_chat with before={page['offset']}"
+        return out
+    if name == "send_message":
+        api("POST", f"/api/tasks/{urllib.parse.quote(a['task_id'])}/chat", {"text": a["text"], "session": SESSION})
+        return {"task_id": a["task_id"], "status": "sent"}
+    if name == "share_file":
+        path = (CWD / a["path"]).resolve()
+        shared = a.get("name") or (str(path.relative_to(CWD)) if path.is_relative_to(CWD) else path.name)
+        try:
+            raw, _ = local.call_bytes("POST", f"/api/tasks/{urllib.parse.quote(a['task_id'])}/files?"
+                                              f"{urllib.parse.urlencode({'name': shared})}", path.read_bytes())
+        except local.GatewayError as e:
+            raise ToolError(str(e))
+        return json.loads(raw or b"{}")
+    if name == "read_shared_file":
+        try:
+            raw, ctype = local.call_bytes("GET", f"/api/tasks/{urllib.parse.quote(a['task_id'])}/file?"
+                                                 f"{urllib.parse.urlencode({'name': a['name']})}")
+        except local.GatewayError:
+            raise ToolError(f'file "{a["name"]}" not found in task {a["task_id"]}')
+        try:
+            return raw.decode()
+        except UnicodeDecodeError:
+            return f'"{a["name"]}" is not a text file ({ctype}, {len(raw)} bytes).'
+    if name == "set_ticket":
+        linked = api("POST", "/api/sessions/link", {"id": SESSION, "key": a["key"],
+                                                    "name": branch() or a["key"].upper(), "folder": str(CWD)})
+        return {**linked, "status": "this conversation is shared to the task; its context is published while you work"}
+    if name in ("pause_sharing", "resume_sharing"):
+        api("POST", f"/api/sessions/{SESSION}/pause", {"paused": name == "pause_sharing"})
+        return {"publishing": "paused" if name == "pause_sharing" else "resumed"}
+    raise ToolError(f"unknown tool {name}")
+
+
+def handle(req: dict) -> dict | None:
+    rid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
+    if rid is None:
+        return None  # a notification
+    if method == "initialize":
+        result = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "collab", "version": "0.7.3"}, "instructions": INSTRUCTIONS}
+    elif method == "ping":
+        result = {}
+    elif method == "tools/list":
+        result = {"tools": TOOLS}
+    elif method == "tools/call":
+        try:
+            out = call_tool(params["name"], params.get("arguments") or {})
+            result = {"content": [{"type": "text", "text": out if isinstance(out, str) else json.dumps(out, indent=2)}]}
+        except (ToolError, OSError, KeyError, ValueError) as e:  # tool errors go to Claude, not as protocol errors
+            result = {"content": [{"type": "text", "text": str(e)}], "isError": True}
+    else:
+        return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+    return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+
+def main() -> None:
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        try:
+            reply = handle(json.loads(line))
+        except json.JSONDecodeError:
+            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
+        if reply is not None:
+            sys.stdout.write(json.dumps(reply) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
