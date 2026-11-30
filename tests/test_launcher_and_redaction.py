@@ -1,5 +1,7 @@
 """The `collab` command's parsing and team commands, and the redaction of secrets from published context."""
 
+import os
+
 import pytest
 import sync
 
@@ -146,9 +148,94 @@ def test_server_command_creates_the_key_once(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("COLLAB_ATLASSIAN_CLIENT_ID", "id")
     monkeypatch.setenv("COLLAB_ATLASSIAN_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("COLLAB_PUBLIC_URL", "https://collab.example.com")
     started = []
     monkeypatch.setattr("collab.server.main", started.append)
     launcher.server_command(["server", "--port", "4001"])
     key = (tmp_path / "server.key").read_text()
     launcher.server_command(["server"])
     assert started == [["--port", "4001"], []] and (tmp_path / "server.key").read_text() == key
+
+
+def test_server_first_start_asks_for_the_address_and_credentials(tmp_path, monkeypatch):
+    from collab.server import config
+
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "server.env")
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config, "DEFAULT_KEY_FILE", tmp_path / "server.key")
+    for name in ("COLLAB_SERVER_KEY", "COLLAB_SERVER_KEY_FILE", "COLLAB_PUBLIC_URL", "COLLAB_ATLASSIAN_CLIENT_ID",
+                 "COLLAB_ATLASSIAN_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    answers = iter(["http://collab.example.com", "https://collab.example.com/", "the-id", "the-secret"])
+    monkeypatch.setattr(launcher, "ask", lambda prompt, default=None, required=True, secret=False: next(answers))
+    monkeypatch.setattr("collab.server.main", lambda args: None)
+    launcher.server_command(["server"])
+    assert launcher.read_settings(tmp_path / "server.env") == {
+        "COLLAB_PUBLIC_URL": "https://collab.example.com", "COLLAB_ATLASSIAN_CLIENT_ID": "the-id",
+        "COLLAB_ATLASSIAN_CLIENT_SECRET": "the-secret"}
+    assert oct((tmp_path / "server.env").stat().st_mode & 0o777) == "0o600"
+
+
+def test_lite_server_first_start_asks_only_for_the_address(tmp_path, monkeypatch):
+    from collab.server import config
+
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "server.env")
+    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config, "DEFAULT_KEY_FILE", tmp_path / "server.key")
+    for name in ("COLLAB_SERVER_KEY", "COLLAB_SERVER_KEY_FILE", "COLLAB_PUBLIC_URL", "COLLAB_ATLASSIAN_CLIENT_ID",
+                 "COLLAB_ATLASSIAN_CLIENT_SECRET", "COLLAB_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(launcher, "lan_address", lambda: "192.168.1.20")
+    asked = []
+    monkeypatch.setattr(launcher, "ask", lambda prompt, default=None, required=True, secret=False:
+                        asked.append(default) or default)
+    started = []
+    monkeypatch.setattr("collab.server.main", started.append)
+    launcher.server_command(["server", "--lite", "--host", "0.0.0.0"])
+    assert asked == ["http://192.168.1.20:4000"] and started == [["--host", "0.0.0.0"]]
+    assert launcher.read_settings(tmp_path / "server.env") == {
+        "COLLAB_MODE": "lite", "COLLAB_PUBLIC_URL": "http://192.168.1.20:4000"}
+
+    # Later starts need nothing; a full server cannot be turned into a lite one.
+    monkeypatch.delenv("COLLAB_MODE")
+    monkeypatch.delenv("COLLAB_PUBLIC_URL")
+    launcher.server_command(["server"])
+    assert started[-1] == [] and len(asked) == 1
+    (tmp_path / "server.env").write_text("COLLAB_PUBLIC_URL=https://collab.example.com\n")
+    monkeypatch.delenv("COLLAB_MODE")
+    monkeypatch.delenv("COLLAB_PUBLIC_URL")
+    with pytest.raises(SystemExit, match="full mode"):
+        launcher.server_command(["server", "--lite"])
+
+
+def test_collab_lite_keeps_its_own_server_settings_and_laptop_profile(tmp_path, monkeypatch):
+    from collab.server import config
+
+    monkeypatch.setattr(launcher, "lite_only", False)  # main_lite sets it; restored after the test
+    for name in ("SETTINGS_FILE", "CONFIG_DIR", "DEFAULT_KEY_FILE"):
+        monkeypatch.setattr(config, name, getattr(config, name))  # restored after the test
+    monkeypatch.setattr(config, "LITE_CONFIG_DIR", tmp_path / "config")
+    monkeypatch.setattr(config, "LITE_DATA_DIR", tmp_path / "data")
+    for name in ("COLLAB_SERVER_KEY", "COLLAB_SERVER_KEY_FILE", "COLLAB_PUBLIC_URL", "COLLAB_MODE",
+                 "COLLAB_DATABASE_URL", "COLLAB_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(launcher, "lan_address", lambda: "192.168.1.20")
+    monkeypatch.setattr(launcher, "ask", lambda prompt, default=None, required=True, secret=False: default)
+    started = []
+    monkeypatch.setattr("collab.server.main", started.append)
+    monkeypatch.setattr("sys.argv", ["collab-lite", "server", "--host", "0.0.0.0"])
+    launcher.main_lite()
+    assert started == [["--host", "0.0.0.0", "--database", f"sqlite+aiosqlite:///{tmp_path / 'data' / 'collab.db'}"]]
+    assert launcher.read_settings(tmp_path / "config" / "server.env") == {
+        "COLLAB_MODE": "lite", "COLLAB_PUBLIC_URL": "http://192.168.1.20:4000"}
+    assert (tmp_path / "config" / "server.key").exists()
+
+    # On a laptop collab-lite uses its own profile: its own sign-in, keys and gateway.
+    commands = []
+    monkeypatch.setattr(launcher, "command", commands.append)
+    monkeypatch.setattr("sys.argv", ["collab-lite", "status"])
+    launcher.main_lite()
+    assert commands == [["status"]] and os.environ["COLLAB_PROFILE"] == "lite"

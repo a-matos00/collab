@@ -1,4 +1,5 @@
-"""Tasks (one per Jira ticket): members, agents (conversations linked to a task), and the encrypted tickets."""
+"""Tasks (one per Jira ticket; in lite mode one per team, made in the UI): members, agents (conversations linked to a
+task), and the encrypted tickets."""
 
 import time
 
@@ -8,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from . import db
-from .auth import Caller, caller, team_access
+from .auth import Caller, caller, full_mode, team_access
 from .common import check_id
 from .events import add_notification, next_rev, notify, team_member_ids
 from .sessions import get_session, put_session
@@ -28,11 +29,12 @@ def entry_view(e: dict) -> dict:
 
 
 async def task_views(conn: AsyncConnection, tasks: list[dict], since: int = 0) -> list[dict]:
-    """The tasks as the gateways read them: {id, team, createdBy, members, agents, proofs, jira, jiraUpdated, chat:
-    {entries, read}, createdAt, updatedAt, archivedAt, rev}. since: only the chat entries changed after this count."""
+    """The tasks as the gateways read them: {id, team, createdBy, members, agents, proofs, details, jira, jiraUpdated,
+    chat: {entries, read}, createdAt, updatedAt, archivedAt, rev}. since: only the chat entries changed after this
+    count."""
     ids = [t["id"] for t in tasks]
     out = {t["id"]: {"id": t["id"], "team": t["team_id"], "createdBy": t["created_by"], "members": [], "agents": [],
-                     "proofs": {}, "jira": t["jira"], "jiraUpdated": t["jira_updated"],
+                     "proofs": {}, "details": t["details"], "jira": t["jira"], "jiraUpdated": t["jira_updated"],
                      "chat": {"entries": [], "read": {}}, "createdAt": t["created_at"], "updatedAt": t["updated_at"],
                      "archivedAt": t["archived_at"], "rev": t["rev"]}
            for t in tasks}
@@ -200,6 +202,7 @@ class JiraIn(BaseModel):
 @router.post("/api/teams/{tid}/jira")
 async def save_jira(tid: str, b: JiraIn, c: Caller = Depends(caller)):
     """A member connects the team to a Jira site (checked with their own token on their laptop)."""
+    full_mode()
     async with db.transaction() as conn:
         await team_access(conn, tid, c, lock=True)
         await conn.execute(sa.update(db.teams).where(db.teams.c.id == tid).values(jira=b.config))
@@ -224,6 +227,7 @@ class TicketIn(BaseModel):
 async def put_ticket(tid: str, task: str, b: TicketIn, c: Caller = Depends(caller)):
     """Create or update the task of a ticket. The task id is made by the gateways from the ticket, so every member's
     gateway names the same ticket's task alike; the server cannot tell which ticket it is."""
+    full_mode()
     async with db.transaction() as conn:
         await team_access(conn, tid, c, lock=True)
         check_id(task, "task id")
@@ -261,6 +265,7 @@ class ArchiveIn(BaseModel):
 async def archive_tickets(tid: str, b: ArchiveIn, c: Caller = Depends(caller)):
     """A member's gateway, after checking the whole query in Jira, archives the tasks whose tickets are gone and
     restores those that match again. Archived tasks keep their chat and data."""
+    full_mode()
     async with db.transaction() as conn:
         await team_access(conn, tid, c, lock=True)
         changed = 0

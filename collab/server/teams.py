@@ -2,7 +2,10 @@
 members' gateways.
 
 Admins are a permission the server enforces: who may delete the team, remove members and their devices, and grant or
-revoke admin. (The encryption does not depend on it: every member can read the team's data.)"""
+revoke admin. (The encryption does not depend on it: every member can read the team's data.)
+
+Lite mode: a team is one task. It is created together with its task, its invites are not tied to an email (whoever
+uses the link first joins, once), and joining makes the new member a member of the task."""
 
 import json
 import time
@@ -17,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from . import db
 from .auth import Caller, caller, limit, public_user, team_access
 from .common import b64d, check_id, email_hash
-from .config import EMAIL, INVITE_SECONDS
+from .config import CONFIG, EMAIL, INVITE_SECONDS
 from .events import CLOSE, clients, next_rev, notification_view, notify, notify_device, presence, team_member_ids
 from .sessions import end_membership, stop_sharing, team_sessions
 from .tasks import team_tasks
@@ -81,11 +84,17 @@ class RecoveryIn(BaseModel):
     signature: str  # by the device, over {team, device, version, box}
 
 
+class TaskIn(BaseModel):
+    id: str
+    details: str  # enc {name, description}
+
+
 class TeamIn(BaseModel):
     id: str
     name: str  # enc
     stamp: str  # of the creator's device with key version 1
     recovery: RecoveryIn
+    task: TaskIn | None = None  # lite mode: the team's task, required there
 
 
 def team_device(tid: str, c: Caller, stamp: str, version: int, invite: dict | None, recovery: RecoveryIn) -> dict:
@@ -99,6 +108,11 @@ async def create_team(b: TeamIn, c: Caller = Depends(caller)):
     check_id(b.id, "team id")
     if b.recovery.version != 1:
         raise HTTPException(400, "a new team starts at key version 1")
+    if CONFIG.lite != (b.task is not None):
+        raise HTTPException(400, "in lite mode a team is created with its task" if CONFIG.lite
+                            else "tasks come from Jira tickets")
+    if b.task:
+        check_id(b.task.id, "task id")
     now = time.time()
     async with db.transaction() as conn:
         created = await conn.execute(db.insert_ignore(db.teams, id=b.id, name=b.name, created_by=c.id,
@@ -108,6 +122,13 @@ async def create_team(b: TeamIn, c: Caller = Depends(caller)):
         await conn.execute(sa.insert(db.team_members).values(team_id=b.id, user_id=c.id, member=True, admin=True,
                                                              joined_at=now))
         await conn.execute(sa.insert(db.team_devices).values(**team_device(b.id, c, b.stamp, 1, None, b.recovery)))
+        if b.task:
+            if not (await conn.execute(db.insert_ignore(db.tasks, id=b.task.id, team_id=b.id, created_by=c.id,
+                                                        details=b.task.details, jira=None, jira_updated=0,
+                                                        created_at=now, updated_at=now,
+                                                        rev=await next_rev(conn, b.id)))).rowcount:
+                raise HTTPException(409, "a task with this id exists")
+            await conn.execute(sa.insert(db.task_members).values(task_id=b.task.id, user_id=c.id, added_at=now))
         view = await team_view(conn, await db.one(conn, sa.select(db.teams).where(db.teams.c.id == b.id)))
     await notify(b.id)
     return view
@@ -150,8 +171,8 @@ async def put_recovery(tid: str, b: RecoveryIn, c: Caller = Depends(caller)):
 
 class InviteIn(BaseModel):
     id: str
-    email: str  # only hashed (keyed) and checked here, not stored
-    emailSeal: str  # enc: the email, for the team's gateways
+    email: str | None = None  # only hashed (keyed) and checked here, not stored; none in lite mode
+    emailSeal: str  # enc: the email, for the team's gateways (lite mode: the inviter's note of whom it is for)
     locked: str  # the team key, locked with the invite's secret
     keyVersion: int
     signature: str  # by the inviting device, over {team, invite, emailSeal, keyVersion, by}
@@ -179,16 +200,22 @@ async def set_profile(tid: str, b: ProfileIn, c: Caller = Depends(caller)):
 async def create_invite(tid: str, b: InviteIn, c: Caller = Depends(caller)):
     limit(f"invite:{c.id}")
     check_id(b.id, "invite id")
-    email = b.email.strip().lower()
-    if not EMAIL.fullmatch(email):
-        raise HTTPException(400, "invalid email address")
+    if CONFIG.lite:
+        if b.email is not None:
+            raise HTTPException(400, "in lite mode an invite is the link alone, without an email")
+        hashed = None
+    else:
+        email = (b.email or "").strip().lower()
+        if not EMAIL.fullmatch(email):
+            raise HTTPException(400, "invalid email address")
+        hashed = email_hash(email)
     now = time.time()
     async with db.transaction() as conn:
         team = await team_access(conn, tid, c, lock=True)
         if b.keyVersion != team["key_version"]:
             raise HTTPException(409, f"the team key is at version {team['key_version']}")
         created = await conn.execute(db.insert_ignore(
-            db.invites, id=b.id, team_id=tid, email_hash=email_hash(email), email_seal=b.emailSeal,
+            db.invites, id=b.id, team_id=tid, email_hash=hashed, email_seal=b.emailSeal,
             by=c.device["id"], locked=b.locked, signature=b.signature, key_version=b.keyVersion, created_at=now,
             expires_at=now + INVITE_SECONDS, fetched_by=None))
         if not created.rowcount:
@@ -208,8 +235,9 @@ async def cancel_invite(tid: str, iid: str, c: Caller = Depends(caller)):
 
 
 async def open_invite(conn: AsyncConnection, iid: str, c: Caller) -> tuple[dict, dict]:
-    """An invite the caller may use, and its team (locked): for their email, not expired, made with the current team
-    key, and not fetched by another account. Expired invites are deleted by the server's periodic cleanup."""
+    """An invite the caller may use, and its team (locked): for their email (any account in lite mode), not expired,
+    made with the current team key, and not fetched by another account. Expired invites are deleted by the server's
+    periodic cleanup."""
     gone = HTTPException(404, "this invite does not exist, was used, cancelled, or replaced after a key change")
     inv = await db.one(conn, sa.select(db.invites).where(I.id == iid))
     if not inv:
@@ -220,7 +248,7 @@ async def open_invite(conn: AsyncConnection, iid: str, c: Caller) -> tuple[dict,
         raise gone
     if inv["expires_at"] < time.time():
         raise HTTPException(410, "this invite expired; ask for a new one")
-    if inv["email_hash"] != c.user["emailHash"]:
+    if inv["email_hash"] is not None and inv["email_hash"] != c.user["emailHash"]:
         raise HTTPException(403, "this invite is for another email address than your Atlassian account's")
     if inv["fetched_by"] not in (None, c.id) or inv["key_version"] != team["key_version"]:
         raise HTTPException(409, "this invite can no longer be used; ask for a new one")
@@ -271,6 +299,13 @@ async def confirm_invite(iid: str, b: ConfirmIn, c: Caller = Depends(caller)):
                                    .values(member=True, joined_at=time.time()))).rowcount:
             await conn.execute(db.insert_ignore(db.team_members, team_id=tid, user_id=c.id, member=True,
                                                 joined_at=time.time()))
+        if CONFIG.lite:  # the invite is to the team's task
+            tasks = await db.all_(conn, sa.select(db.tasks).where(db.tasks.c.team_id == tid))
+            for t in tasks:
+                await conn.execute(db.insert_ignore(db.task_members, task_id=t["id"], user_id=c.id,
+                                                    added_at=time.time()))
+                await conn.execute(sa.update(db.tasks).where(db.tasks.c.id == t["id"])
+                                   .values(rev=await next_rev(conn, tid), updated_at=time.time()))
         await conn.execute(sa.delete(db.invites).where(I.id == iid))
         view = await team_view(conn, team)
     # Teammates' gateways notice the new device themselves when they check the team (no notification from here).
@@ -347,7 +382,7 @@ async def require_admin(conn: AsyncConnection, tid: str, c: Caller) -> dict:
     """The team (locked), when the caller is one of its admins."""
     team = await team_access(conn, tid, c, lock=True)
     if not (await conn.execute(sa.select(TM.admin).where(TM.team_id == tid, TM.user_id == c.id))).scalar():
-        raise HTTPException(403, "only an admin of the team can do this")
+        raise HTTPException(403, f"only an admin of the {unit()} can do this")
     return team
 
 
@@ -372,12 +407,17 @@ async def set_admin(tid: str, b: AdminIn, c: Caller = Depends(caller)):
     return view
 
 
+def unit() -> str:
+    """What members are in: a team, or in lite mode a task."""
+    return "task" if CONFIG.lite else "team"
+
+
 async def check_can_leave(conn: AsyncConnection, tid: str, user: str) -> None:
     rows = await db.all_(conn, sa.select(TM.user_id, TM.admin).where(TM.team_id == tid, TM.member))
     if [r["user_id"] for r in rows] == [user]:
-        raise HTTPException(409, "you are the team's only member: delete the team instead")
+        raise HTTPException(409, f"you are the {unit()}'s only member: delete the {unit()} instead")
     if [r["user_id"] for r in rows if r["admin"]] == [user]:
-        raise HTTPException(409, "you are the team's only admin: make another member admin first")
+        raise HTTPException(409, f"you are the {unit()}'s only admin: make another member admin first")
 
 
 async def leave(conn: AsyncConnection, tid: str, user: str) -> None:

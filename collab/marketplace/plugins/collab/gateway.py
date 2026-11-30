@@ -18,6 +18,11 @@ sync hooks. It
   team key for the remaining devices, signed by this device),
 - serves the UI and a plaintext API with the same routes to the browser, the MCP servers and the sync on
   127.0.0.1 only, protected with the local token (local.py) or, for the browser, a cookie set from it.
+
+Lite mode (the server's mode, local.lite()): no Atlassian and no Jira. The laptop registers its device keys with a name
+the developer chooses (kept here and uploaded encrypted, like a profile). Each task is a team of its own with one task:
+creating a task creates its team and key, its invite links let people join it, and the UI and the tools show the tasks
+of all of them together.
 """
 
 import asyncio
@@ -97,6 +102,7 @@ def problem(text: str) -> None:
 class Gateway:
     def __init__(self, server: str, port: int):
         self.server, self.port = server, port
+        self.lite = local.lite()
         self.keychain = e2e.Keychain(f"collab/{local.PROFILE}/{server}")
         stored = self.keychain.get("device")
         self.device = e2e.Device.from_json(stored) if stored else None
@@ -132,7 +138,7 @@ class Gateway:
     @property
     def me(self) -> dict:
         if not self.session or not self.device or not self.device.id:
-            fail(401, "not signed in; run collab login")
+            fail(401, f"not signed in; run {local.CLI} login")
         return self.session["user"]
 
     async def api(self, method: str, route: str, **kwargs):
@@ -229,7 +235,7 @@ class Gateway:
         """Upload this member's name and email (from their Atlassian sign-in) and this device's name, encrypted, when
         the team does not have them yet or they changed."""
         me = self.me
-        profile = {"name": me["name"], "email": me["email"]}
+        profile = {"name": me["name"], "email": me.get("email", "")}
         mine = view["users"].get(me["id"], {})
         if {k: mine.get(k) for k in profile} == profile and self.device.id in view["labels"]:
             return
@@ -264,10 +270,11 @@ class Gateway:
                 elif user in had:
                     texts.append(f"{name(user)} added a device ({label})")
                 else:
-                    texts.append(f"{name(user)} joined the team")
+                    texts.append(f"{name(user)} joined the {unit()}")
             for did in sorted(set(before) - set(now)):
                 if did in devices:
-                    texts.append(f"{name(devices[did]['user'])}'s device ({labels.get(did, did)}) was removed from the team")
+                    texts.append(f"{name(devices[did]['user'])}'s device ({labels.get(did, did)}) was removed from the "
+                                 f"{unit()}")
             notices = s.get("notices", {})
             notices[tid] = (notices.get(tid, []) + [
                 {"id": f"local-{e2e.new_id()}", "kind": "team", "task": None, "count": 1, "at": time.time(),
@@ -395,6 +402,21 @@ class Gateway:
 
 
 gw: "Gateway" = None  # set by main()
+
+
+def unit() -> str:
+    """What members are in: a team, or in lite mode a task."""
+    return "task" if gw.lite else "team"
+
+
+def full_mode() -> None:
+    if gw.lite:
+        fail(404, "this collab server runs in lite mode: it has no Atlassian sign-in or Jira")
+
+
+def lite_mode() -> None:
+    if not gw.lite:
+        fail(404, "tasks come from the team's Jira tickets")
 
 
 def replay(tid: str, view: dict, packages: dict, keys: dict[int, bytes]) -> tuple[dict, list[str]]:
@@ -543,7 +565,7 @@ async def protect(request: Request, call_next):
     if path in ("/open", "/local/login/done") or (path == "/" and not ok):
         return await call_next(request)
     if not ok:
-        return JSONResponse({"detail": "open the collab UI with collab ui"}, 401)
+        return JSONResponse({"detail": f"open the collab UI with {local.CLI} ui"}, 401)
     return await call_next(request)
 
 
@@ -551,7 +573,7 @@ async def protect(request: Request, call_next):
 async def open_ui(k: str = "", task: str = ""):
     """Opened by collab ui with the local token: sets the browser's cookie, then shows the UI."""
     if k != local.local_token():
-        return HTMLResponse("Invalid link. Run collab ui.", 403)
+        return HTMLResponse(f"Invalid link. Run {local.CLI} ui.", 403)
     r = RedirectResponse(f"/?task={urllib.parse.quote(task)}" if task else "/", 303)
     r.set_cookie(cookie_name(), k, httponly=True, samesite="strict", max_age=365 * 24 * 3600, path="/")
     return r
@@ -562,7 +584,7 @@ async def index(request: Request):
     if request.cookies.get(cookie_name()) != local.local_token():
         return HTMLResponse("<!doctype html><meta charset=utf-8><title>collab</title><body style=\"font:15px system-ui;"
                             "background:#141415;color:#ededed;padding:48px\">Open the collab UI from a terminal with "
-                            "<code>collab ui</code>; this browser then opens task links directly.")
+                            f"<code>{local.CLI} ui</code>; this browser then opens task links directly.")
     return HTMLResponse((STATIC / "index.html").read_text(), headers={"cache-control": "no-store"})
 
 
@@ -583,7 +605,8 @@ async def status():
                 with contextlib.suppress(HTTPException):
                     await gw.team(v["id"], v)
                     teams.append({"id": v["id"], "name": gw.dec(v["id"], v["name"], "team", v["id"], "name")})
-    return {"server": gw.server, "profile": local.PROFILE, "port": gw.port, "signedIn": bool(gw.session),
+    return {"server": gw.server, "mode": "lite" if gw.lite else "full", "profile": local.PROFILE, "port": gw.port,
+            "signedIn": bool(gw.session),
             "user": (gw.session or {}).get("user"), "device": gw.device.id if gw.device else None,
             "login": gw.login, "teams": teams, "activeTeam": active_team(teams),
             "uiUrl": f"http://127.0.0.1:{gw.port}"}
@@ -603,7 +626,8 @@ async def current_team(team: str | None = None) -> str:
     ids = await team_ids()
     tid = team or active_team([{"id": i} for i in ids])
     if not tid or tid not in ids:
-        fail(409, "you are not in a team yet: create one, or join with an invite link")
+        fail(409, "you are not in a team yet: create one, or join with an invite link" if not gw.lite
+             else "give the task")
     return tid
 
 
@@ -611,6 +635,8 @@ async def current_team(team: str | None = None) -> str:
 async def login():
     """Start signing in with Atlassian; the caller opens the returned URL in a browser. After Atlassian the browser
     comes back to this gateway (/local/login/done), which alone can finish the sign-in."""
+    if gw.lite:
+        fail(400, f"this collab server has no Atlassian sign-in: sign in with your name ({local.CLI} login)")
     device = gw.device or e2e.Device.new()
     try:
         r = await gw.http.post("/auth/start", json={"encPk": device.enc_pk, "signPk": device.sign_pk, "port": gw.port})
@@ -624,10 +650,69 @@ async def login():
     return gw.login
 
 
+DONE_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>collab · {title}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {{
+    --sunken: #0f0f10; --bg: #141415; --panel: #19191b; --line: rgba(237, 237, 237, .08);
+    --text: #ededed; --muted: #a1a1a6; --faint: #85858b; --ok: #4cc38a; --danger: #e5484d;
+    --sans: 'IBM Plex Sans', system-ui, sans-serif; --mono: 'IBM Plex Mono', ui-monospace, monospace;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    color-scheme: dark;
+  }}
+  * {{ box-sizing: border-box; margin: 0; }}
+  body {{
+    min-height: 100vh; display: grid; place-items: center; padding: 24px;
+    background: radial-gradient(ellipse at top, #1c1c1f 0%, var(--bg) 60%) fixed;
+    color: var(--text); font: 14px/20px var(--sans); -webkit-font-smoothing: antialiased;
+  }}
+  .card {{
+    width: 100%; max-width: 420px; padding: 40px 32px 32px; text-align: center;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, .4);
+    animation: rise 400ms var(--ease) both;
+  }}
+  .mark {{
+    width: 56px; height: 56px; margin: 0 auto 24px; display: grid; place-items: center; border-radius: 50%;
+    color: var(--{tone}); background: color-mix(in srgb, var(--{tone}) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--{tone}) 35%, transparent);
+  }}
+  .mark svg {{ width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2;
+               stroke-linecap: round; stroke-linejoin: round; }}
+  .mark path {{ stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 500ms 200ms var(--ease) forwards; }}
+  h1 {{ font-size: 20px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; }}
+  p {{ margin-top: 8px; color: var(--muted); overflow-wrap: anywhere; }}
+  footer {{ margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line);
+            font: 12px/16px var(--mono); color: var(--faint); }}
+  @keyframes rise {{ from {{ opacity: 0; transform: translateY(8px); }} }}
+  @keyframes draw {{ to {{ stroke-dashoffset: 0; }} }}
+  @media (prefers-reduced-motion: reduce) {{
+    .card, .mark path {{ animation: none; stroke-dashoffset: 0; }}
+  }}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{icon}" pathLength="1"/></svg></div>
+  <h1>{title}</h1>
+  <p>{text}</p>
+  <footer>collab</footer>
+</main>
+</body>
+</html>"""
+
+
 def done_page(title: str, text: str, status: int = 200) -> HTMLResponse:
-    return HTMLResponse("<!doctype html><meta charset=utf-8><title>collab</title><body style=\"font:15px system-ui;"
-                        "background:#141415;color:#ededed;padding:48px\"><h1 style=\"font-size:20px\">"
-                        f"{html.escape(title)}</h1><p>{html.escape(text)}</p>", status)
+    ok = status < 400
+    return HTMLResponse(DONE_PAGE.format(
+        title=html.escape(title), text=html.escape(text), tone="ok" if ok else "danger",
+        icon="M5 12.5l4.5 4.5L19 7.5" if ok else "M7 7l10 10M17 7L7 17"), status)
 
 
 @app.get("/local/login/done")
@@ -635,7 +720,8 @@ async def login_done(id: str = "", code: str = "", error: str = ""):
     """The browser's return from Atlassian: finish the sign-in this gateway started."""
     pending = gw.login_secret
     if not pending or not gw.login or gw.login["state"] != "pending" or not secrets.compare_digest(pending[0], id):
-        return done_page("Not signed in", "This sign-in was not started on this laptop. Run collab login here.", 400)
+        return done_page("Not signed in", f"This sign-in was not started on this laptop. Run {local.CLI} login here.",
+                         400)
     gw.login_secret = None
     if error:
         gw.login.update(state="failed", error=error)
@@ -657,6 +743,53 @@ async def login_done(id: str = "", code: str = "", error: str = ""):
     gw.login.update(state="done")
     broadcast("update")
     return done_page(f"Signed in as {result['user']['name']}", "You can close this tab and return to the terminal.")
+
+
+@app.post("/local/register")
+async def register(request: Request):
+    """Lite mode: sign in with this laptop's device keys (made now when there are none) and the name the developer
+    chose, which teammates see. The server gets the keys and a signature made with them; the name goes only encrypted
+    to the tasks."""
+    lite_mode()
+    name = str((await body(request)).get("name") or (gw.session or {}).get("user", {}).get("name") or "").strip()
+    if not name:
+        fail(400, "name is required")
+    device = gw.device or e2e.Device.new()
+    at = time.time()
+    signature = device.sign("register", {"encPk": device.enc_pk, "signPk": device.sign_pk, "server": gw.server,
+                                         "at": at})
+    try:
+        r = await gw.http.post("/auth/register", json={"encPk": device.enc_pk, "signPk": device.sign_pk, "at": at,
+                                                       "signature": signature})
+    except httpx.HTTPError as e:
+        fail(502, f"the collab server is not reachable: {e}")
+    if r.is_error:
+        fail(r.status_code, r.json().get("detail", f"HTTP {r.status_code}"))
+    result = r.json()
+    device.id = result["device"]
+    gw.keychain.set("device", device.to_json())
+    gw.device = device
+    gw.session = {"token": result["token"], "user": {"id": result["user"]["id"], "name": name, "email": ""}}
+    gw.keychain.set("session", gw.session)
+    broadcast("update")
+    return {"signedIn": True, "user": gw.session["user"]}
+
+
+@app.post("/local/name")
+async def rename(request: Request):
+    """Lite mode: the name teammates see; uploaded to each task with the next load."""
+    lite_mode()
+    name = str((await body(request)).get("name", "")).strip()
+    if not name:
+        fail(400, "name is required")
+    me = gw.me
+    gw.session = {**gw.session, "user": {**me, "name": name}}
+    gw.keychain.set("session", gw.session)
+    for tid in await team_ids():
+        with contextlib.suppress(HTTPException):
+            await gw.team(tid)
+    broadcast("update")
+    return {"name": name}
 
 
 @app.post("/local/logout")
@@ -684,22 +817,51 @@ async def body(request: Request) -> dict:
 @app.post("/local/teams")
 async def create_team(request: Request):
     """Create a team: its first key is made here and never leaves this laptop readable."""
+    full_mode()
     b = await body(request)
     name = str(b.get("name", "")).strip()
     if not name:
         fail(400, "name is required")
+    tid, _ = await new_team(name)
+    save_settings(activeTeam=tid)
+    broadcast("update")
+    return {"id": tid, "name": name}
+
+
+async def new_team(name: str, task: dict | None = None) -> tuple[str, str | None]:
+    """Create a team named name (in lite mode with its task {name, description}); its first key is made here and
+    never leaves this laptop readable. Returns its id and its task's id."""
     me = gw.me
     tid, key = e2e.new_id(), e2e.new_key()
     keys = {1: key}
     gw.store_keys(tid, keys)
     d = gw.device
     stamp = e2e.stamp(key, e2e.stamp_payload(tid, me["id"], d.id, d.enc_pk, d.sign_pk, 1))
-    enc_name = gw.seal(keys, 1, tid, name, "team", tid, "name")
-    await gw.post("/api/teams", {"id": tid, "name": enc_name, "stamp": stamp, "recovery": gw.recovery(tid, 1, key)})
-    save_settings(activeTeam=tid)
+    out = {"id": tid, "name": gw.seal(keys, 1, tid, name, "team", tid, "name"), "stamp": stamp,
+           "recovery": gw.recovery(tid, 1, key)}
+    task_id = None
+    if task is not None:
+        task_id = e2e.new_id()
+        out["task"] = {"id": task_id, "details": gw.seal(keys, 1, tid, task, "task", task_id, "details")}
+    await gw.post("/api/teams", out)
     await gw.team(tid)
+    return tid, task_id
+
+
+@app.post("/api/tasks")
+async def create_task(request: Request):
+    """Lite mode: a new task with this developer as its only member. It is a team of its own, with its own key;
+    teammates join it with its invite links."""
+    lite_mode()
+    b = await body(request)
+    name = str(b.get("name", "")).strip()
+    if not name:
+        fail(400, "name is required")
+    description = str(b.get("description") or "").strip()
+    tid, task = await new_team(name, {"name": name, "description": description})
+    gw.task_team[task] = tid
     broadcast("update")
-    return {"id": tid, "name": name}
+    return {"id": task, "team": tid, "name": name}
 
 
 @app.post("/local/team")
@@ -713,9 +875,10 @@ async def choose_team(request: Request):
 
 
 @app.get("/local/team")
-async def team_info(team: str | None = None):
-    """The team's members and devices (with key fingerprints to compare), open invites and unchecked devices."""
-    tid = await current_team(team)
+async def team_info(team: str | None = None, task: str | None = None):
+    """The team's members and devices (with key fingerprints to compare), open invites and unchecked devices. task: in
+    lite mode, the task whose team it is."""
+    tid = await team_of(team, task)
     t = await gw.team(tid)
     v = t["view"]
     labels = v.get("labels", {})
@@ -732,18 +895,28 @@ async def team_info(team: str | None = None):
 
 
 def invite_out(tid: str, view: dict, i: dict) -> dict:
+    """An open invite: for whom (the email; in lite mode the inviter's note) and by whom."""
     by = next((d["user"] for d in view["devices"] if d["id"] == i["by"]), None)
     return {k: i[k] for k in ("id", "createdAt", "expiresAt")} | {
         "by": gw.name(tid, by), "email": gw.dec(tid, i["emailSeal"], "invite", i["id"], "email", author=by)}
 
 
+async def team_of(team: str | None, task: str | None) -> str:
+    """The team a request is about: given, the team of a task (lite mode), or the active team."""
+    if task and not team:
+        return (await task_of(task))[0]
+    return await current_team(team)
+
+
 @app.post("/local/invites")
 async def create_invite(request: Request):
-    """An invite for an email address: the team key locked with a one-time secret. The returned link carries the
-    secret after "#"; send it to the invitee yourself. The server never sees the secret."""
+    """An invite for an email address (in lite mode for whoever has the link, with an optional note of whom it is
+    for): the team key locked with a one-time secret. The returned link carries the secret after "#"; send it to the
+    invitee yourself. The server never sees the secret."""
     b = await body(request)
-    email = str(b.get("email", "")).strip().lower()
-    tid = await current_team(b.get("team"))
+    email = str(b.get("email" if not gw.lite else "for") or "").strip()
+    email = email if gw.lite else email.lower()
+    tid = await team_of(b.get("team"), b.get("task"))
     t = await gw.team(tid)
     version = t["view"]["keyVersion"]
     iid, secret = e2e.new_id(), os.urandom(e2e.INVITE_SECRET_BYTES)
@@ -752,16 +925,17 @@ async def create_invite(request: Request):
     signature = gw.device.sign("invite", {"team": tid, "invite": iid, "emailSeal": seal, "keyVersion": version,
                                           "by": gw.device.id})
     # The server only hashes the email to match the invitee's account; it keeps the sealed copy for the team.
-    inv = await gw.post(f"/api/teams/{tid}/invites", {"id": iid, "email": email, "emailSeal": seal, "locked": locked,
-                                                      "keyVersion": version, "signature": signature})
+    inv = await gw.post(f"/api/teams/{tid}/invites", {
+        "id": iid, "email": None if gw.lite else email, "emailSeal": seal, "locked": locked, "keyVersion": version,
+        "signature": signature})
     broadcast("update")
     return {"link": f"{INVITE_PREFIX}{gw.server}/{iid}#{e2e.b64e(secret)}", "email": email,
             "expiresAt": inv["expiresAt"]}
 
 
 @app.delete("/local/invites/{iid}")
-async def cancel_invite(iid: str, team: str | None = None):
-    tid = await current_team(team)
+async def cancel_invite(iid: str, team: str | None = None, task: str | None = None):
+    tid = await team_of(team, task)
     await gw.api("DELETE", f"/api/teams/{tid}/invites/{iid}")
     broadcast("update")
     return {"cancelled": True}
@@ -808,14 +982,18 @@ async def join(request: Request):
     save_settings(activeTeam=tid)
     t = await gw.team(tid)
     broadcast("update")
-    return {"id": tid, "name": gw.dec(tid, t["view"]["name"], "team", tid, "name")}
+    out = {"id": tid, "name": gw.dec(tid, t["view"]["name"], "team", tid, "name")}
+    if gw.lite:
+        tasks = (await server_state(tid))["tasks"]
+        out["task"] = tasks[0]["id"] if tasks else None
+    return out
 
 
 @app.post("/local/admins")
 async def set_admin(request: Request):
     """An admin makes a member admin, or takes the role away (admin: false)."""
     b = await body(request)
-    tid = await current_team(b.get("team"))
+    tid = await team_of(b.get("team"), b.get("task"))
     await gw.post(f"/api/teams/{tid}/admins", {"user": str(b.get("user", "")), "admin": bool(b.get("admin"))})
     gw.teams.pop(tid, None)
     broadcast("update")
@@ -834,7 +1012,8 @@ def forget_team(tid: str) -> None:
 @app.post("/local/leave")
 async def leave_team(request: Request):
     """Leave the team. A teammate's gateway then makes a new team key without this member's devices."""
-    tid = await current_team((await body(request)).get("team"))
+    b = await body(request)
+    tid = await team_of(b.get("team"), b.get("task"))
     await gw.post(f"/api/teams/{tid}/leave")
     forget_team(tid)
     broadcast("update")
@@ -844,7 +1023,8 @@ async def leave_team(request: Request):
 @app.post("/local/team/delete")
 async def delete_team(request: Request):
     """An admin deletes the team and everything in it."""
-    tid = await current_team((await body(request)).get("team"))
+    b = await body(request)
+    tid = await team_of(b.get("team"), b.get("task"))
     await gw.api("DELETE", f"/api/teams/{tid}")
     forget_team(tid)
     broadcast("update")
@@ -887,7 +1067,7 @@ async def complete_departures(tid: str) -> None:
 async def remove(request: Request):
     """Remove a member (all their devices) or one device."""
     b = await body(request)
-    tid = await current_team(b.get("team"))
+    tid = await team_of(b.get("team"), b.get("task"))
     return await remove_devices(tid, user=b.get("user"), device=b.get("device"))
 
 
@@ -904,7 +1084,7 @@ async def remove_devices(tid: str, user: str | None = None, device: str | None =
         chosen = {d["id"] for d in active if (device and d["id"] == device) or (user and d["user"] == user)
                   or (departed and d["user"] not in v["members"])}
         if not chosen:
-            fail(404, "no such member or device in the team")
+            fail(404, f"no such member or device in the {unit()}")
         if gw.device.id in chosen:
             fail(400, "this device cannot remove itself; remove it from another device")
         removed = chosen | set(t["untrusted"])
@@ -941,11 +1121,16 @@ def task_out(tid: str, t: dict) -> dict:
     out = {k: t[k] for k in ("id", "team", "members", "createdAt", "updatedAt")}
     out["jira"] = ({k: j.get(k) for k in ("key", "url", "summary", "description", "status", "done")}
                    | {"assignee": g.member_of(tid, j.get("assignee"))} if j else None)
-    out["name"] = f"{j['key']} {j.get('summary', '')}".strip() if j else UNREADABLE
-    out["description"] = (j or {}).get("description", "")
-    creator = (j or {}).get("creator") or {}
-    by = g.member_of(tid, creator.get("id"))
-    out["createdBy"] = g.name(tid, by) if by else (creator.get("name") or g.name(tid, t["createdBy"]))
+    if t.get("details"):  # lite mode: written by the task's creator
+        d = g.dec_json(tid, t["details"], "task", t["id"], "details", {}, t["createdBy"]) or {}
+        out["name"], out["description"] = d.get("name") or UNREADABLE, d.get("description", "")
+        out["createdBy"] = g.name(tid, t["createdBy"])
+    else:
+        out["name"] = f"{j['key']} {j.get('summary', '')}".strip() if j else UNREADABLE
+        out["description"] = (j or {}).get("description", "")
+        creator = (j or {}).get("creator") or {}
+        by = g.member_of(tid, creator.get("id"))
+        out["createdBy"] = g.name(tid, by) if by else (creator.get("name") or g.name(tid, t["createdBy"]))
     proofs = t.get("proofs") or {}
     out["agents"] = [a for a in t["agents"] if a in proofs and g.session_owner.get(a) and g.unseal(
         tid, proofs[a], "agent", f"{t['id']}:{a}", "assign", g.session_owner[a])]
@@ -1087,36 +1272,67 @@ async def state(team: str | None = None):
 
 
 async def team_state(team: str | None) -> dict:
+    """One team's data; in lite mode without team, the data of all of them together (every task is a team)."""
     me = gw.me
     await push_presence()  # a conversation that ended without its SessionEnd hook stops showing as open
     ids = await team_ids()
+    if gw.lite and not team:
+        return await all_tasks_state(ids)
     tid = team or active_team([{"id": i} for i in ids])
     if not tid or tid not in ids:
-        return {"me": me, "team": None, "teams": [], "users": {me["id"]: me}, "seen": [], "tasks": [], "sessions": {},
-                "notifications": [], "jira": {"connected": False, "hasToken": bool(jira_token())}, "warnings": []}
+        return {"me": me, "lite": gw.lite, "cli": local.CLI, "team": None, "teams": [], "users": {me["id"]: me},
+                "seen": [], "tasks": [], "sessions": {}, "notifications": [],
+                "jira": {"connected": False, "hasToken": bool(jira_token())}, "warnings": []}
+    data = await team_data(tid)
+    teams = []
+    for i in ids:
+        with contextlib.suppress(HTTPException):
+            other = gw.teams.get(i) or await gw.team(i)
+            teams.append({"id": i, "name": gw.dec(i, other["view"]["name"], "team", i, "name")})
+    data["notifications"].sort(key=lambda n: -n["at"])
+    return {"me": me, "device": gw.device.id, "lite": gw.lite, "cli": local.CLI, **data, "teams": teams,
+            "warnings": list(problems.get() or [])}
+
+
+async def team_data(tid: str) -> dict:
+    """A team's data, decrypted and checked: {team, users, seen, tasks, sessions, notifications, jira}."""
     s = await server_state(tid)
     t = gw.teams[tid]
     sessions = {sid: session_out(tid, x) for sid, x in s["sessions"].items()}
     # Membership changes come from this laptop's own check of the team, not from the server.
     notices = [n for n in s["notifications"] if n["kind"] not in ("team", "device")]
     v = t["view"]
-    teams = []
-    for i in ids:
-        with contextlib.suppress(HTTPException):
-            other = gw.teams.get(i) or await gw.team(i)
-            teams.append({"id": i, "name": gw.dec(i, other["view"]["name"], "team", i, "name")})
     return {
-        "me": me, "device": gw.device.id,
         "team": {"id": tid, "name": gw.dec(tid, v["name"], "team", tid, "name"), "members": v["members"],
                  "untrusted": len(t["untrusted"])},
-        "teams": teams, "users": v["users"], "seen": s["seen"],
+        "users": v["users"], "seen": s["seen"],
         "tasks": [task_out(tid, x) for x in s["tasks"]],
         "sessions": sessions,
-        "notifications": sorted([notification_out(tid, n) for n in notices] + settings().get("notices", {}).get(tid, []),
-                                key=lambda n: -n["at"]),
+        "notifications": [notification_out(tid, n) for n in notices] + settings().get("notices", {}).get(tid, []),
         "jira": jira_view(tid, s["jira"]),
-        "warnings": list(problems.get() or []),
     }
+
+
+async def all_tasks_state(ids: list[str]) -> dict:
+    """Lite mode: the tasks of all this developer's teams (one each) as one state. A team that fails its checks is
+    left out and reported as a warning."""
+    me = gw.me
+    out = {"me": me, "device": gw.device.id, "lite": True, "cli": local.CLI, "team": None, "teams": [],
+           "users": {me["id"]: me}, "seen": [], "tasks": [], "sessions": {}, "notifications": [],
+           "jira": {"connected": False, "hasToken": False}}
+    for tid in ids:
+        try:
+            data = await team_data(tid)
+        except HTTPException as e:
+            problem(f"task space {tid}: {e.detail}")
+            continue
+        out["users"] = {**data["users"], **out["users"]}
+        out["seen"] = data["seen"]
+        out["tasks"] += data["tasks"]
+        out["sessions"].update(data["sessions"])
+        out["notifications"] += data["notifications"]
+    out["notifications"].sort(key=lambda n: -n["at"])
+    return {**out, "warnings": list(problems.get() or [])}
 
 
 async def task_of(tid_task: str) -> tuple[str, dict]:
@@ -1141,14 +1357,16 @@ def task_name(tid: str, t: dict) -> str:
 
 @app.post("/api/notifications/read")
 async def read_notifications(team: str | None = None):
-    tid = await current_team(team)
-    r = await gw.post("/api/notifications/read", {"team": tid})
-    notices = settings().get("notices", {})
-    if any(not n["read"] for n in notices.get(tid, [])):
-        notices[tid] = [{**n, "read": True} for n in notices[tid]]
-        save_settings(notices=notices)
-        broadcast("update")
-    return r
+    """Mark the notifications of the team read; in lite mode without team, of every task."""
+    tids = await team_ids() if gw.lite and not team else [await current_team(team)]
+    for tid in tids:
+        await gw.post("/api/notifications/read", {"team": tid})
+        notices = settings().get("notices", {})
+        if any(not n["read"] for n in notices.get(tid, [])):
+            notices[tid] = [{**n, "read": True} for n in notices[tid]]
+            save_settings(notices=notices)
+            broadcast("update")
+    return {"read": True}
 
 
 @app.post("/api/seen")
@@ -1318,8 +1536,12 @@ async def unshare(sid: str):
 
 @app.post("/api/sessions/link")
 async def link(request: Request):
-    """Share a conversation to the task of a Jira ticket, e.g. from the session start hook or set_ticket."""
+    """Share a conversation to the task of a Jira ticket (key), e.g. from the session start hook or set_ticket; in
+    lite mode to a task (task: its id or name), e.g. from set_task."""
     b = await body(request)
+    if gw.lite:
+        return await link_to_task(str(b["id"]), await find_task(str(b.get("task") or "")), b.get("name"),
+                                  b.get("folder"))
     return await link_conversation(str(b["id"]), str(b["key"]), b.get("name"), b.get("folder"))
 
 
@@ -1332,22 +1554,52 @@ async def link_conversation(sid: str, key: str, name: str | None, folder: str | 
     if not found:
         fail(404, f"no task for {key}: it is not among the team's Jira tickets (see Jira in the UI)")
     tid, task = found
-    name = str(name or key)
+    return {**await link_task(sid, tid, task, str(name or key), folder, key), "key": key}
+
+
+async def link_to_task(sid: str, task: dict, name: str | None, folder: str | None) -> dict:
+    """Lite mode: share a conversation to one of this developer's tasks (as task_out gives it)."""
+    out = await link_task(sid, task["team"], task["id"], str(name or task["name"]), folder, task["name"])
+    return {**out, "key": task["name"]}
+
+
+async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None, shown: str) -> dict:
+    """Share a conversation to a task. shown: the task as the notice names it."""
     out = await gw.post("/api/sessions/link", {
         "id": sid, "task": task, "name": gw.enc(tid, name, "session", sid, "name"),
         "proof": gw.enc(tid, "assigned", "agent", f"{task}:{sid}", "assign"),
         "folder": gw.enc(tid, folder, "session", sid, "folder") if folder else None,
-        "notice": gw.notice(tid, "agent", task, f"{gw.me['name']}'s agent {name} works on {key}")})
+        "notice": gw.notice(tid, "agent", task, f"{gw.me['name']}'s agent {name} works on {shown}")})
     gw.session_team[sid] = tid
     remember_session(sid, linked=True)
     await push_presence(again=True)  # the server counts only registered conversations as open
     in_background(sync_session(sid))
     broadcast("update")
-    return {**out, "key": key, "name": name, "url": f"http://127.0.0.1:{gw.port}/?task={task}"}
+    return {**out, "name": name, "url": f"http://127.0.0.1:{gw.port}/?task={task}"}
+
+
+async def my_tasks() -> list[dict]:
+    """Lite mode: the tasks this developer is in and not archived, oldest first (the order the prompt offers them
+    in)."""
+    me = gw.me["id"]
+    tasks = (await team_state(None))["tasks"]
+    return sorted([t for t in tasks if me in t["members"] and not t["archived"]], key=lambda t: (t["createdAt"], t["id"]))
+
+
+async def find_task(value: str) -> dict:
+    """Lite mode: one of this developer's tasks by its id or its name (case does not matter)."""
+    value = value.strip()
+    tasks = await my_tasks()
+    found = [t for t in tasks if t["id"] == value] or [t for t in tasks if t["name"].lower() == value.lower()]
+    if not found:
+        fail(404, f'no task "{value}" among your tasks')
+    if len(found) > 1:
+        fail(409, f'several of your tasks are named "{value}"; give the task id')
+    return found[0]
 
 
 # The first prompt of a collab conversation waits until the developer links it to a Jira ticket or says it has none.
-NO_TICKET = {"no ticket", "no-ticket", "none"}
+NO_TICKET = {"no ticket", "no-ticket", "no task", "no-task", "none"}
 LINK_FIRST = ("collab: link this conversation to a Jira ticket first. Reply with its key (e.g. PROJ-123), or "
               "\"no ticket\" to continue without sharing.")
 
@@ -1385,6 +1637,8 @@ async def prompt_gate(request: Request):
         remember_session(sid, noTicket=True)
         return {"block": True, "message": "collab: this conversation is not linked; nothing of it is published. "
                                           "Send your request."}
+    if gw.lite:
+        return await lite_prompt_gate(sid, text, b)
     if sync.TICKET_KEY.fullmatch(text.upper()):
         try:
             linked = await link_conversation(sid, text, b.get("branch") or text.upper(), b.get("project"))
@@ -1395,6 +1649,35 @@ async def prompt_gate(request: Request):
                                           f"{linked['url']}"}
     offered = await my_open_tickets()
     return {"block": True, "message": LINK_FIRST + (f" Assigned to you: {', '.join(offered)}." if offered else "")}
+
+
+LINK_TASK_FIRST = "collab: link this conversation to a task first."
+
+
+async def lite_prompt_gate(sid: str, text: str, b: dict) -> dict:
+    """Lite mode: the developer answers with the name of one of their tasks (case does not matter)."""
+    tasks = await my_tasks()
+    named = [t for t in tasks if t["name"].lower() == text.lower()]
+    if len(named) > 1:
+        return {"block": True, "message": f"collab: several of your tasks are named \"{named[0]['name']}\". Reply \"no "
+                                          "task\", then ask Claude to link this conversation with set_task and the "
+                                          "task's id from get_tasks."}
+    if named:
+        task = named[0]
+        try:
+            linked = await link_to_task(sid, task, b.get("branch") or task["name"], b.get("project"))
+        except HTTPException as e:
+            return {"block": True, "message": f"collab: {e.detail}"}
+        return {"block": True, "message": f"this conversation is now linked to the task {task['name']}, its context "
+                                          f"gets synchronized to the collab server while you work. Open task chat at "
+                                          f"{linked['url']}"}
+    if not tasks:
+        return {"block": True, "message": f"{LINK_TASK_FIRST} You are in no task yet: create one in the collab UI "
+                                          f"(run {local.CLI} ui in a terminal), or join one with an invite link. Reply "
+                                          "\"no task\" to continue without sharing."}
+    listed = ", ".join(t["name"] for t in tasks)
+    return {"block": True, "message": f"{LINK_TASK_FIRST} Reply with its name: {listed}. Or \"no task\" to continue "
+                                      "without sharing."}
 
 
 @app.post("/api/sessions/{sid}/pause")
@@ -1915,6 +2198,7 @@ def site_url(value: str) -> str:
 async def save_jira(request: Request):
     """Save this developer's Jira API token (when given) and the team's Jira connection (when given). The token is
     checked to belong to the signed-in Atlassian account, and the query is checked with it."""
+    full_mode()
     b = await body(request)
     tid = await current_team(b.get("team"))
     s = await server_state(tid)
@@ -1941,6 +2225,7 @@ async def save_jira(request: Request):
 
 async def task_ticket(task: str) -> tuple[str, dict, dict]:
     """The team, decrypted ticket and Jira connection of a task."""
+    full_mode()
     tid, t = await task_of(task)
     j = ticket_of(tid, t)
     s = await server_state(tid)
@@ -1995,9 +2280,10 @@ def main() -> None:
         return  # this profile's gateway is already running
     server = local.server_url()
     if not server:
-        sys.exit("collab gateway: no server configured; run collab setup")
+        sys.exit(f"collab gateway: no server configured; run {local.CLI} setup")
     if not local.secure_url(server):
-        sys.exit(f"collab gateway: the server address must be https (http only for this machine): {server}")
+        sys.exit("collab gateway: the server address must be https (http only on this machine or a private network): "
+                 f"{server}")
     try:
         e2e.require_os_keychain()
     except e2e.KeychainUnavailable as e:
@@ -2011,7 +2297,9 @@ def main() -> None:
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
-        workers = [asyncio.create_task(server_events()), asyncio.create_task(poll_jira_forever())]
+        workers = [asyncio.create_task(server_events())]
+        if not gw.lite:
+            workers.append(asyncio.create_task(poll_jira_forever()))
         yield
         for w in workers:
             w.cancel()

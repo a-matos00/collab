@@ -16,6 +16,9 @@ uploaded by the remover's gateway in one signed package.
 Tasks only come from Jira tickets. A developer's
 Claude Code conversation on a ticket's branch is shared to its task and publishes its context while they work.
 
+Lite mode (COLLAB_MODE=lite) has no Atlassian and no Jira: a laptop registers its device keys for an account, each task
+is made in the UI as a team of its own, and people join a task only with its invite link.
+
 Modules: config (settings, paths), db (the database: tables, transactions, migrations), common (ids, encodings), events
 (live updates, notifications), auth (tokens, Atlassian sign-in), teams, sessions (shared conversations, live context),
 tasks (tasks, agents, the encrypted Jira tickets), chat. This module makes the app, runs the background loops and
@@ -139,11 +142,12 @@ def main(argv: list[str] | None = None) -> None:
     logs.setup()
     url = args.database or os.environ.get("COLLAB_DATABASE_URL") or db.default_url(DATA_DIR)
     engine = db.connect(url)
-    data_dir = Path(engine.url.database).expanduser().resolve().parent if engine.dialect.name == "sqlite" else None
+    data_dir = Path(engine.url.database).expanduser().resolve().parent
     config.configure(os.environ, args.port, data_dir)
-    if data_dir:
-        data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     asyncio.run(db.migrate())
-    logs.log.info("starting", extra={"fields": {"database": db.describe(),
-                                                "callback": f"{CONFIG.public_url}/auth/callback"}})
+    fields = {"database": db.describe(), "mode": "lite" if CONFIG.lite else "full"}
+    if not CONFIG.lite:
+        fields["callback"] = f"{CONFIG.public_url}/auth/callback"
+    logs.log.info("starting", extra={"fields": fields})
     Server(uvicorn.Config(app, host=args.host, port=args.port, log_config=None)).run()

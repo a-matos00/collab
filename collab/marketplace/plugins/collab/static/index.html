@@ -326,6 +326,8 @@
   <span id="me"></span>
   <button class="btn small" type="button" id="teamOpen">Team</button>
   <button class="btn small" type="button" id="jiraOpen">Jira</button>
+  <button class="btn small" type="button" id="joinOpen" hidden>Join with link</button>
+  <button class="btn small primary" type="button" id="newTaskOpen" hidden>New task</button>
   <div id="bell" class="menu">
     <button class="bell-btn menu-btn" type="button" title="Notifications"><svg class="icon" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><span class="count-bubble bell-count" hidden></span></button>
     <div class="menu-list notif-list" id="notifList"></div>
@@ -408,6 +410,35 @@
   <div class="dialog-buttons"><button class="btn" type="button" id="teamClose">Close</button></div>
 </dialog>
 
+<!-- lite mode: a new task, with this developer as its only member until they invite others -->
+<dialog id="newTaskDialog">
+  <form method="dialog" id="newTaskForm">
+    <div class="dialog-title">New task</div>
+    <div class="dialog-sub">Only you are in it until you invite others with a link from its Members.</div>
+    <div class="dialog-label">Name</div>
+    <input id="newTaskName" required autocomplete="off">
+    <div class="dialog-label">Description</div>
+    <textarea id="newTaskDescription" rows="4"></textarea>
+    <div class="dialog-buttons">
+      <button class="btn" type="button" data-close-dialog>Cancel</button>
+      <button class="btn primary" type="submit" value="create">Create task</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- lite mode: join a task with its invite link -->
+<dialog id="joinDialog">
+  <form method="dialog" id="joinTaskForm">
+    <div class="dialog-title">Join a task</div>
+    <div class="dialog-sub">Paste the invite link a member of the task sent you. It works once.</div>
+    <input id="joinTaskLink" placeholder="collab-invite:…" required autocomplete="off">
+    <div class="dialog-buttons">
+      <button class="btn" type="button" data-close-dialog>Cancel</button>
+      <button class="btn primary" type="submit" value="join">Join</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="confirmDialog">
   <form method="dialog">
     <div class="dialog-title" id="confirmTitle"></div>
@@ -466,6 +497,7 @@ function confirmAction(title, text, ok) {
 const dot = (live) => `<span class="dot${live ? ' live' : ''}" title="${live ? 'open on its owner\'s machine' : 'closed'}"></span>`;
 
 let state = null;
+let lite = false; // lite mode: no Jira; each task has its own members, invites and key
 let view = 'chats';
 let selected = null; // task whose chat is open
 let openTask = null; // task id shown in the tasks view
@@ -509,7 +541,7 @@ function renderList() {
         <div class="pair-top"><span class="pair-name ellipsis">${esc(t.name)}</span>${unread ? `<span class="unread-mark">${unread}</span>` : ''}</div>
         <div class="pair-sub"><span class="ellipsis">${t.jira ? `${esc(t.jira.key)} · ` : ''}${plural(t.members.length, 'member')} · ${time(lastAt(t))}</span></div>
       </button>`;
-  }).join('') || '<div class="agent-empty" style="padding:8px">No tasks yet. Tasks come from the team\'s Jira tickets.</div>';
+  }).join('') || `<div class="agent-empty" style="padding:8px">${lite ? 'No tasks yet. Create one with New task, or join one with an invite link.' : 'No tasks yet. Tasks come from the team\'s Jira tickets.'}</div>`;
 }
 
 function line(t, name, body, { cls = '', sub = '', system = false } = {}) {
@@ -604,7 +636,7 @@ function renderBar(t) {
 
 function renderChatView() {
   const t = selectedChat();
-  $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}` : '';
+  $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}${lite ? `<button class="btn small" type="button" data-members="${t.id}" style="margin-left:auto">Members</button>` : ''}` : '';
   const chat = $('chat');
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
   chat.innerHTML = t ? renderChat(t) : '';
@@ -612,6 +644,9 @@ function renderChatView() {
   renderBar(t);
 
   $('sideBlock').hidden = !t;
+  // Lite mode has no Jira: no attachments or comments, only the task's agents.
+  document.querySelectorAll('#sideTabs [data-tab="files"], #sideTabs [data-tab="comments"]').forEach((b) => (b.hidden = lite));
+  if (lite) $('sideBlock').dataset.tab = 'agents';
   if (t) {
     $('chatFiles').innerHTML = fileRows(t);
     $('chatComments').innerHTML = t.jira ? (commentRows(t) || '<div class="side-agent faint">No comments yet.</div>') : '';
@@ -630,7 +665,7 @@ function renderChatView() {
 // Conversations join a task only by being linked to its ticket in Claude Code.
 function addAgentRow(t) {
   if (!t.members.includes(me) || t.agents.length) return '';
-  return `<div class="side-agent faint">No agents yet. In Claude Code started with collab, link a conversation to ${t.jira?.key ? esc(t.jira.key) : "this task's ticket"}.</div>`;
+  return `<div class="side-agent faint">No agents yet. In Claude Code started with collab, link a conversation to ${lite ? 'this task' : t.jira?.key ? esc(t.jira.key) : "this task's ticket"}.</div>`;
 }
 
 // The Jira ticket's comments, oldest first.
@@ -746,11 +781,19 @@ function renderTask() {
       if (assignable.length) {
         agents += `<div class="row">${picker('assignAgent', assignable.map((s) => [s.id, s.name]), assignable[0].id)}<button class="btn small" data-assign="1">Assign</button></div>`;
       } else if (!myShared.length) {
-        agents += '<div class="row faint">Link a conversation to a ticket in Claude Code first</div>';
+        agents += `<div class="row faint">Link a conversation to a ${lite ? 'task' : 'ticket'} in Claude Code first</div>`;
       }
     }
   }
 
+  if (lite) {
+    $('task').innerHTML = `
+      <div class="task-head"><h1>${esc(t.name)}</h1><button class="btn" data-members="1">Members</button><button class="btn" data-open-chat="1">Open chat</button></div>
+      <div class="task-meta">Created by ${esc(t.createdBy)} · ${day(t.createdAt)} · ${t.members.map((u) => esc(uname(u))).join(', ')}</div>
+      ${description}
+      <div class="section"><div class="section-head">Agents</div>${agents}</div>`;
+    return;
+  }
   $('task').innerHTML = `
     <div class="task-head"><h1>${esc(t.name)}</h1>${member ? '<button class="btn" data-open-chat="1">Open chat</button>' : '<button class="btn primary" data-join="1">Join</button>'}</div>
     ${jiraKey(t)}
@@ -790,7 +833,7 @@ function renderAgents() {
         <div class="meta ellipsis" title="${esc(s.id)}">${esc((s.folder || '').split('/').pop())} · ${day(updated(s))} ${time(updated(s))}</div>
         ${s.shared ? `<button class="btn small" data-unshare="${s.id}">Unshare</button>` : `<button class="btn small" data-share="${s.id}">Share</button>`}
       </div>`;
-  }).join('') || '<div class="agent-empty">No linked conversations. In Claude Code started with collab, link a conversation to a Jira ticket.</div>';
+  }).join('') || `<div class="agent-empty">No linked conversations. In Claude Code started with collab, link a conversation to a ${lite ? 'task' : 'Jira ticket'}.</div>`;
 }
 
 // ---------- context view ----------
@@ -944,13 +987,20 @@ function refresh() {
     const r = await fetch('/api/state');
     const next = await r.json().catch(() => ({}));
     if (seq !== refreshSeq) return latestRefresh;
-    if (r.status === 401) { showGate('signin', next.detail); return; }
+    if (r.status === 401) {
+      const status = await (await fetch('/local/status')).json().catch(() => ({}));
+      showGate('signin', status.mode === 'lite' ? { lite: true } : next.detail);
+      return;
+    }
     if (!r.ok) { $('error').textContent = typeof next.detail === 'string' ? next.detail : `request failed (${r.status})`; return; }
     state = next;
     me = state.me.id;
-    if (!state.team) { showGate('team'); return; }
+    lite = Boolean(state.lite);
+    if (!state.team && !lite) { showGate('team'); return; }
     hideGate();
-    $('me').textContent = `${state.me.name} · ${state.team.name}`;
+    $('me').textContent = lite ? state.me.name : `${state.me.name} · ${state.team.name}`;
+    $('teamOpen').hidden = $('jiraOpen').hidden = lite;
+    $('joinOpen').hidden = $('newTaskOpen').hidden = !lite;
     $('warnings').hidden = !state.warnings.length;
     $('warnings').textContent = state.warnings.length
       ? `Some team data failed its checks and is not shown (changed on the server or written outside the team): ${state.warnings.join('; ')}` : '';
@@ -1082,6 +1132,8 @@ $('task').onclick = async (e) => {
     if (await addComment(openTask, text)) { commentDraft = ''; renderTask(); } else button.disabled = false;
   } else if (d.openChat) {
     selectChat(openTask);
+  } else if (d.members) {
+    openTeam(openTask);
   }
 };
 
@@ -1096,7 +1148,7 @@ $('agentList').onclick = async (e) => {
   const { share, unshare } = e.target.dataset;
   if (share) {
     const s = state.sessions[share];
-    if (await post('/api/sessions', { id: s.id, name: s.name, folder: s.folder })) await refresh();
+    if (await post('/api/sessions', { id: s.id, team: s.team, name: s.name, folder: s.folder })) await refresh();
     return;
   }
   if (!unshare) {
@@ -1152,7 +1204,18 @@ $('cards').addEventListener('click', (e) => {
 
 const UNRECOVERABLE = 'If every member loses their keys (all their laptops), the team\'s data cannot be recovered.';
 
+// The task whose members the dialog shows (lite mode: each task has its own members, invites and key).
+let teamTask = null;
+const scope = () => (teamTask ? { task: teamTask } : {});
+function openTeam(taskId = null) {
+  teamTask = taskId;
+  $('teamBody').innerHTML = '<div class="faint">Loading…</div>';
+  $('teamDialog').showModal();
+  renderTeam();
+}
+
 async function renderTeam() {
+  if (teamTask) return renderTaskMembers();
   const r = await fetch('/local/team');
   const t = await r.json();
   if (!r.ok) { $('teamBody').innerHTML = `<div class="warn">${esc(t.detail ?? 'cannot load the team')}</div>`; return; }
@@ -1187,6 +1250,36 @@ async function renderTeam() {
       <div class="row"><span class="grow faint">You leave all your teams, and your conversations, context, name and email are deleted.</span><button class="btn small danger" data-delete-account>Delete my account</button></div></div>`;
 }
 
+// Lite mode: a task's members, its invite links (for whoever has them), leaving and deleting it.
+async function renderTaskMembers() {
+  const r = await fetch(`/local/team?${new URLSearchParams({ task: teamTask })}`);
+  const t = await r.json();
+  if (!r.ok) { $('teamBody').innerHTML = `<div class="warn">${esc(t.detail ?? 'cannot load the task')}</div>`; return; }
+  const when = (x) => `${day(x)} ${time(x)}`;
+  const label = (m) => esc(m.name ?? m.id);
+  const members = t.members.map((m) => `
+    <div class="row"><span class="grow">${label(m)}${m.id === t.me ? ' <span class="faint">· you</span>' : ''}<span class="faint">${m.admin ? ' · admin' : ''}</span></span>
+      ${t.admin ? `<button class="btn small" data-admin-user="${esc(m.id)}" data-admin="${m.admin ? '' : '1'}" data-label="${label(m)}">${m.admin ? 'Remove admin' : 'Make admin'}</button>` : ''}
+      ${t.admin && m.id !== t.me ? `<button class="btn small danger" data-remove-user="${esc(m.id)}" data-label="${label(m)}">Remove</button>` : ''}</div>
+    ${m.devices.map((d) => `<div class="device"><span class="grow ellipsis">${esc(d.label)}${d.thisDevice ? ' · this device' : ''}</span>
+      <span class="fp" title="Compare with the fingerprint the device's owner sees">${esc(d.fingerprint)}</span>
+      ${d.trusted ? '' : '<span class="warn">not checked</span>'}
+      ${d.thisDevice || !(t.admin || m.id === t.me) ? '' : `<button class="btn small" data-remove-device="${esc(d.id)}" data-label="${esc(d.label)}">Remove device</button>`}</div>`).join('')}`).join('');
+  const invites = t.invites.map((i) => `<div class="row"><span class="grow">${i.email ? `for ${esc(i.email)}` : 'Link'} <span class="faint">by ${esc(i.by)} · expires ${when(i.expiresAt)}</span></span>
+      <button class="btn small" data-cancel-invite="${esc(i.id)}">Cancel</button></div>`).join('') || '<div class="faint">No open invite links</div>';
+  $('teamBody').innerHTML = `
+    <div class="view-title">${esc(task(teamTask)?.name ?? t.name)}</div>
+    <div class="view-meta">Key version ${t.keyVersion} · If every member loses their keys (all their laptops), the task's data cannot be recovered.</div>
+    ${t.untrusted.length ? `<div class="view-section warn">${t.untrusted.length} device(s) on the server failed the checks and are never given the task key. Removing anyone also removes them.</div>` : ''}
+    <div class="view-section"><div class="section-head">Members</div>${members}</div>
+    <div class="view-section"><div class="section-head">Invite links</div>${invites}
+      <form id="inviteForm" class="task-add"><input id="inviteFor" placeholder="Who it is for (optional, only for you to remember)" style="flex:1" autocomplete="off"><button class="btn primary">Create invite link</button></form>
+      <div id="inviteResult"></div></div>
+    <div class="view-section"><div class="section-head">Leave or delete</div>
+      <div class="row"><span class="grow faint">Your conversations in this task stop being shared and their context is deleted; your messages stay.</span><button class="btn small" data-leave>Leave task</button></div>
+      ${t.admin ? '<div class="row"><span class="grow faint">The task, its chat, conversations and context are deleted for every member.</span><button class="btn small danger" data-delete-team>Delete task</button></div>' : ''}</div>`;
+}
+
 const teamForms = () => `
   <form id="joinForm" class="task-add"><input id="joinLink" placeholder="Invite link (collab-invite:…)" required style="flex:1" autocomplete="off"><button class="btn">Join</button></form>
   <form id="createTeamForm" class="task-add"><input id="createTeamName" placeholder="New team name" required style="flex:1"><button class="btn">Create team</button></form>
@@ -1200,33 +1293,41 @@ async function local(route, body, method = 'POST') {
   return r.ok ? data : null;
 }
 
-$('teamOpen').onclick = () => { $('teamBody').innerHTML = '<div class="faint">Loading…</div>'; $('teamDialog').showModal(); renderTeam(); };
+$('teamOpen').onclick = () => openTeam();
 $('teamClose').onclick = () => $('teamDialog').close();
 $('teamBody').onclick = async (e) => {
   const d = e.target.closest('button')?.dataset ?? {};
   if (d.removeUser || d.removeDevice) {
     const what = d.removeUser ? `Remove ${d.label} from the team?` : `Remove the device ${d.label}?`;
     if (!(await confirmAction(what, 'A new team key is made for the remaining devices; the removed ones lose access now.', 'Remove'))) return;
-    if (await local('/local/remove', d.removeUser ? { user: d.removeUser } : { device: d.removeDevice })) { await refresh(); renderTeam(); }
+    if (await local('/local/remove', { ...scope(), ...(d.removeUser ? { user: d.removeUser } : { device: d.removeDevice }) })) { await refresh(); renderTeam(); }
   } else if (d.adminUser) {
-    if (await local('/local/admins', { user: d.adminUser, admin: Boolean(d.admin) })) renderTeam();
+    if (await local('/local/admins', { ...scope(), user: d.adminUser, admin: Boolean(d.admin) })) renderTeam();
   } else if ('leave' in d) {
-    if (!(await confirmAction('Leave this team?', 'You lose access now. To come back, a member must invite you again.', 'Leave'))) return;
-    if (await local('/local/leave', {})) { $('teamDialog').close(); await refresh(); }
+    const what = teamTask ? 'task' : 'team';
+    if (!(await confirmAction(`Leave this ${what}?`, 'You lose access now. To come back, a member must invite you again.', 'Leave'))) return;
+    if (await local('/local/leave', scope())) { $('teamDialog').close(); await refresh(); }
   } else if ('deleteTeam' in d) {
-    if (!(await confirmAction('Delete this team?', 'Everything in it is deleted for every member. This cannot be undone.', 'Delete team'))) return;
-    if (await local('/local/team/delete', {})) { $('teamDialog').close(); await refresh(); }
+    const what = teamTask ? 'task' : 'team';
+    if (!(await confirmAction(`Delete this ${what}?`, 'Everything in it is deleted for every member. This cannot be undone.', `Delete ${what}`))) return;
+    if (await local('/local/team/delete', scope())) { $('teamDialog').close(); await refresh(); }
   } else if ('deleteAccount' in d) {
     if (!(await confirmAction('Delete your account?', 'You leave all your teams and this laptop is signed out. This cannot be undone.', 'Delete account'))) return;
     if (await local('/local/account/delete', {})) { $('teamDialog').close(); await refresh(); }
   } else if (d.cancelInvite) {
-    if (await local(`/local/invites/${encodeURIComponent(d.cancelInvite)}`, null, 'DELETE')) renderTeam();
+    if (await local(`/local/invites/${encodeURIComponent(d.cancelInvite)}?${new URLSearchParams(scope())}`, null, 'DELETE')) renderTeam();
   } else if (d.useTeam) {
     if (await local('/local/team', { id: d.useTeam })) { await refresh(); renderTeam(); }
   }
 };
 document.addEventListener('submit', async (e) => {
-  if (e.target.id === 'inviteForm') {
+  if (e.target.id === 'inviteForm' && teamTask) {
+    e.preventDefault();
+    const inv = await local('/local/invites', { task: teamTask, for: $('inviteFor').value });
+    if (!inv) return;
+    await renderTeam();
+    $('inviteResult').innerHTML = `<div class="dialog-sub" style="margin-top:8px">Send this link yourself (collab does not send it), only to the person who should join: whoever uses it first joins the task. It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. They paste it into Join with link, or run ${esc(state.cli ?? 'collab')} join.</div><div class="invite-link">${esc(inv.link)}</div>`;
+  } else if (e.target.id === 'inviteForm') {
     e.preventDefault();
     const inv = await local('/local/invites', { email: $('inviteEmail').value });
     if (!inv) return;
@@ -1241,6 +1342,34 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
+// ---------- lite mode: new task, join with a link ----------
+
+$('newTaskOpen').onclick = () => { $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-close-dialog]')) e.target.closest('dialog').close();
+});
+$('newTaskForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value });
+  if (!created) return;
+  $('newTaskDialog').close();
+  await refresh();
+  selectChat(created.id);
+};
+$('joinOpen').onclick = () => { $('joinTaskForm').reset(); $('joinDialog').showModal(); $('joinTaskLink').focus(); };
+$('joinTaskForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const joined = await local('/local/join', { link: $('joinTaskLink').value });
+  if (!joined) return;
+  $('joinDialog').close();
+  await refresh();
+  if (joined.task) selectChat(joined.task);
+};
+$('chatHead').addEventListener('click', (e) => {
+  const id = e.target.closest('[data-members]')?.dataset.members;
+  if (id) openTeam(id);
+});
+
 // ---------- sign-in and team gate ----------
 
 function showGate(kind, detail) {
@@ -1252,13 +1381,21 @@ function showGate(kind, detail) {
     document.body.append(gate);
   }
   document.querySelectorAll('header, .view').forEach((x) => (x.hidden = true));
-  gate.innerHTML = kind === 'signin'
+  gate.innerHTML = kind === 'signin' && detail?.lite
+    ? `<h1>Sign in to collab</h1><div class="muted">Your name is what your teammates see in the tasks you share.</div>
+       <form id="registerForm" class="task-add"><input id="registerName" placeholder="Your name" required style="flex:1" autocomplete="off"><button class="btn primary">Sign in</button></form><div id="gateError" class="warn"></div>`
+    : kind === 'signin'
     ? `<h1>Sign in to collab</h1><div class="muted">${esc(detail ?? '')}</div>
        <div><button class="btn primary" type="button" id="signIn">Sign in with Atlassian</button></div><div id="gateError" class="warn"></div>`
     : `<h1>Join or create a team</h1><div class="muted">Signed in as ${esc(state.me.name)} (${esc(state.me.email ?? '')}). Ask a teammate for an invite link, or create a team.</div>
        ${teamForms()}<div id="gateError" class="warn"></div>`;
   const button = $('signIn');
   if (button) button.onclick = signIn;
+  const form = $('registerForm');
+  if (form) form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (await local('/local/register', { name: $('registerName').value })) await refresh();
+  };
 }
 function hideGate() {
   $('gate')?.remove();
@@ -1280,7 +1417,7 @@ async function signIn() {
 // A link to a task (?task=, e.g. from its Jira ticket) opens its chat for members, else the task to join it.
 async function start() {
   await refresh();
-  if (!state?.team) return;
+  if (!state?.team && !lite) return;
   const linked = params.get('task');
   if (linked && myChats().some((t) => t.id === linked)) selectChat(linked);
   else if (linked && task(linked)) { setView('tasks'); openTaskView(linked); }

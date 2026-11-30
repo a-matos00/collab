@@ -134,7 +134,7 @@ async def jira_task(laptop, tid: str, key: str = "PAY-1", **fields) -> str:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    server.db.connect(os.environ.get("COLLAB_TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{tmp_path / 'collab.db'}")
+    server.db.connect(f"sqlite+aiosqlite:///{tmp_path / 'collab.db'}")
     asyncio.run(empty_database())
     monkeypatch.setattr(server.auth, "exchange", fake_exchange)
     monkeypatch.setattr(server.auth, "atlassian", fake_atlassian)
@@ -198,8 +198,7 @@ class Laptop:
 
 
 async def empty_database() -> None:
-    """A database at the newest schema with no data. COLLAB_TEST_DATABASE_URL runs the tests on a database of its own
-    (e.g. PostgreSQL), which they empty first."""
+    """A database at the newest schema with no data."""
     async with server.db.transaction() as conn:
         await conn.run_sync(server.db.metadata.drop_all)
         await conn.execute(sa.text("DROP TABLE IF EXISTS alembic_version"))

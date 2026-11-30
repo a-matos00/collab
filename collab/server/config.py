@@ -1,6 +1,7 @@
-"""Server configuration: constants, the Atlassian OAuth app and server key from the environment, paths."""
+"""Server configuration: constants, the mode, the Atlassian OAuth app and server key from the environment, paths."""
 
 import base64
+import ipaddress
 import os
 import re
 import urllib.parse
@@ -13,6 +14,9 @@ DEFAULT_PORT = 4000
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "collab"
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "collab"
 DEFAULT_KEY_FILE = CONFIG_DIR / "server.key"  # the server key's default place; `collab server` creates it on first start
+# `collab-lite server` keeps its settings, key and database apart, so a full and a lite server can run on one machine
+LITE_DATA_DIR = DATA_DIR.with_name("collab-lite")
+LITE_CONFIG_DIR = CONFIG_DIR.with_name("collab-lite")
 SETTINGS_FILE = CONFIG_DIR / "server.env"  # the Atlassian app's id and secret, saved by `collab server` on first start
 
 SESSION_TOKEN_SECONDS = 30 * 24 * 3600  # a session token expires after 30 days without use
@@ -27,9 +31,17 @@ ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+")
 
 
+MODES = ("full", "lite")  # full: Atlassian sign-in, tasks from Jira; lite: no Atlassian or Jira, tasks made in the UI
+
+
 class Config:
-    """From the environment, read by main(): the Atlassian OAuth app (sign-in only reads the profile; no Atlassian
-    grant is kept) and the server key, which keys the hashes of members' emails that invites are matched by."""
+    """From the environment, read by main(): the mode, the Atlassian OAuth app (sign-in only reads the profile; no
+    Atlassian grant is kept) and the server key, which keys the hashes of members' emails that invites are matched by.
+
+    Lite mode: no Atlassian sign-in and no Jira. A laptop registers its device keys and gets an account; each task is
+    created in the UI as its own encrypted space (a team with one task), and people join a task only with its invite
+    link."""
+    lite = False
     client_id = ""
     client_secret = ""
     public_url = f"http://localhost:{DEFAULT_PORT}"
@@ -41,10 +53,23 @@ class Config:
 CONFIG = Config()
 
 
+def private_host(host: str | None) -> bool:
+    """This machine, an address of a private network (e.g. 192.168.1.20, 10.0.0.5), or a .local name of the network."""
+    if not host:
+        return False
+    if host in LOCAL_HOSTS or host.endswith(".local"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
+
+
 def secure_url(url: str) -> bool:
-    """https, or http on this machine only: tokens and Atlassian codes must never travel readable."""
+    """https, or http on this machine or a private network (an office LAN). Elsewhere tokens and Atlassian codes must
+    never travel readable."""
     parts = urllib.parse.urlsplit(url)
-    return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOCAL_HOSTS)
+    return parts.scheme == "https" or (parts.scheme == "http" and private_host(parts.hostname))
 
 
 def write_server_key(path: Path | None = None) -> Path:
@@ -65,9 +90,14 @@ def configure(env, port: int = DEFAULT_PORT, data_dir: Path | None = None) -> No
     app, with callback <COLLAB_PUBLIC_URL>/auth/callback), the server key (keys the email hashes) from
     COLLAB_SERVER_KEY_FILE, else COLLAB_SERVER_KEY, else DEFAULT_KEY_FILE (made by `collab server`; a secrets
     manager may mount it elsewhere, never beside the data), and COLLAB_PUBLIC_URL (this server's address as browsers
-    reach it; https unless on this machine)."""
+    reach it; https unless on this machine or a private network). COLLAB_MODE: full (default) or lite, which needs no
+    Atlassian app."""
+    mode = env.get("COLLAB_MODE") or "full"
+    if mode not in MODES:
+        raise SystemExit(f"collab server: COLLAB_MODE must be one of {', '.join(MODES)}")
+    lite = mode == "lite"
     missing = [k for k in ("COLLAB_ATLASSIAN_CLIENT_ID", "COLLAB_ATLASSIAN_CLIENT_SECRET") if not env.get(k)]
-    if missing:
+    if missing and not lite:
         raise SystemExit(f"collab server: set {', '.join(missing)} (see README.md)")
     if env.get("COLLAB_SERVER_KEY") and not env.get("COLLAB_SERVER_KEY_FILE"):
         encoded = env["COLLAB_SERVER_KEY"]
@@ -87,11 +117,13 @@ def configure(env, port: int = DEFAULT_PORT, data_dir: Path | None = None) -> No
         key = b""
     if len(key) != nacl.secret.SecretBox.KEY_SIZE:
         raise SystemExit("collab server: the server key must be 32 bytes in base64")
+    CONFIG.lite = lite
     CONFIG.client_id, CONFIG.client_secret, CONFIG.server_key = (
-        env["COLLAB_ATLASSIAN_CLIENT_ID"], env["COLLAB_ATLASSIAN_CLIENT_SECRET"], key)
+        env.get("COLLAB_ATLASSIAN_CLIENT_ID", ""), env.get("COLLAB_ATLASSIAN_CLIENT_SECRET", ""), key)
     CONFIG.public_url = (env.get("COLLAB_PUBLIC_URL") or f"http://localhost:{port}").rstrip("/")
     if not secure_url(CONFIG.public_url):
-        raise SystemExit("collab server: COLLAB_PUBLIC_URL must be https (http only for localhost)")
+        raise SystemExit("collab server: COLLAB_PUBLIC_URL must be https (http only on this machine or a private "
+                         "network)")
     CONFIG.auth_url = (env.get("COLLAB_ATLASSIAN_AUTH_URL") or CONFIG.auth_url).rstrip("/")
     CONFIG.api_url = (env.get("COLLAB_ATLASSIAN_API_URL") or CONFIG.api_url).rstrip("/")
 

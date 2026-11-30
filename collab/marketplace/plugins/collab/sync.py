@@ -10,7 +10,8 @@ a conversation is shared or resumed and whenever the collab server becomes reach
 
 `sync.py start` runs when a collab session starts (SessionStart): it shares the session to the task of the Jira
 ticket whose key is in the git branch name (e.g. PROJ-123-login) and shows the task chat's link, or, without a key,
-has Claude ask the developer once which ticket it is.
+has Claude ask the developer once which ticket it is. In lite mode (no Jira) it lists the developer's tasks to choose
+from by name.
 
 One sync, only while the conversation is shared on the server:
 1. Transcript: the complete lines of the session's JSONL transcript after the last uploaded byte offset, condensed to
@@ -518,7 +519,7 @@ def session_start(event: dict, no_ticket: bool) -> dict:
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd())
     try:
         if not signed_in_user():
-            return {"systemMessage": "collab: not signed in; run collab login in a terminal"}
+            return {"systemMessage": f"collab: not signed in; run {local.CLI} login in a terminal"}
         base = local.base_url()
         status, info = request("GET", f"/api/sessions/{session}/context/status")
         if status == 200 and info.get("shared") and info.get("tasks"):
@@ -527,13 +528,16 @@ def session_start(event: dict, no_ticket: bool) -> dict:
             urls = " ".join(f"{base}/?task={urllib.parse.quote(t)}" for t in info["tasks"])
             state = "publishing paused" if info.get("paused") else "context is published while you work"
             return {"systemMessage": f"collab: shared ({state}). Task chat: {urls}"}
+        if no_ticket:
+            return {}
+        if local.lite():  # no ticket keys: the gateway lists the developer's tasks to choose from
+            r = local.call("POST", "/local/prompt", {"session": session, "prompt": ""}, timeout=SERVER_TIMEOUT_SECONDS)
+            return {"systemMessage": r["message"]} if r.get("block") else {}
         try:
             name = git(project, "rev-parse", "--abbrev-ref", "HEAD")
         except (RuntimeError, OSError):
             name = ""
         match = TICKET_KEY.search(name)
-        if no_ticket:
-            return {}
         if not match:
             return {"systemMessage": LINK_FIRST}
         status, info = request("POST", "/api/sessions/link", {"id": session, "key": match[1], "name": name,
@@ -603,7 +607,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if not local.server_url():
-        log("the collab server is not set; run collab setup")
+        log(f"the collab server is not set; run {local.CLI} setup")
         return
     event = json.load(sys.stdin)
     collab_session = bool(os.environ.get("COLLAB_LAUNCHED") and event.get("session_id"))  # started with collab

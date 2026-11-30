@@ -1,8 +1,7 @@
 """The server's database: its tables, the engine, transactions and schema migrations.
 
-COLLAB_DATABASE_URL (or `collab server --database`) chooses the database: a SQLite file by default
-(sqlite+aiosqlite:///…, for development and small servers), or PostgreSQL (postgresql+asyncpg://…, with the
-`claude-collab[postgres]` extra) for production, where several server processes can share it.
+The database is one SQLite file; COLLAB_DATABASE_URL (or `collab server --database`) names another one
+(sqlite+aiosqlite:///FILE).
 
 Every request that changes data does it in one transaction (`transaction()`). Changes to a team's data first lock the
 team's row (`auth.team_access(..., lock=True)`), so concurrent requests of the same team are applied one after the
@@ -22,7 +21,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 from sqlalchemy import event
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects import sqlite
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 ID = sa.String(64)
@@ -126,11 +125,13 @@ team_keys = sa.Table(
 )
 
 # Open invites. locked: the team key locked with the invite's secret, which only the inviter and the invitee know.
+# email_hash: the invitee's email (keyed hash); NULL in lite mode, where the link alone is the invite. email_seal
+# (enc): the invitee's email, or in lite mode the inviter's note of whom it is for.
 invites = sa.Table(
     "invites", metadata,
     sa.Column("id", ID, primary_key=True),
     sa.Column("team_id", ID, sa.ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True),
-    sa.Column("email_hash", sa.String(64), nullable=False),
+    sa.Column("email_hash", sa.String(64)),
     sa.Column("email_seal", sa.Text, nullable=False),
     sa.Column("by", ID, nullable=False),
     sa.Column("locked", sa.Text, nullable=False),
@@ -176,15 +177,18 @@ context_chunks = sa.Table(
     sa.Column("data", sa.Text, nullable=False),
 )
 
-# One task per Jira ticket; the task id is made by the gateways from the ticket. jira: enc {key, url, summary,
+# One task per Jira ticket (full mode); the task id is made by the gateways from the ticket. jira: enc {key, url, summary,
 # description, status, done, assignee, creator, files, comments, linked, updated}, uploaded by a member's gateway;
 # jira_updated: the ticket's last update time in Jira (readable, so the newest of the gateways' uploads wins);
 # archived_at: when the ticket was deleted in Jira or stopped matching the team's query (NULL: it matches).
+# Lite mode: each team has one task, made by its creator; details: enc {name, description}, written by the creator;
+# jira is NULL.
 tasks = sa.Table(
     "tasks", metadata,
     sa.Column("id", ID, primary_key=True),
     sa.Column("team_id", ID, sa.ForeignKey("teams.id", ondelete="CASCADE"), nullable=False),
     sa.Column("created_by", ID, nullable=False),
+    sa.Column("details", sa.Text),
     sa.Column("jira", sa.Text),
     sa.Column("jira_updated", TIME, nullable=False),
     sa.Column("created_at", TIME, nullable=False),
@@ -268,31 +272,23 @@ def default_url(folder: Path) -> str:
 
 
 def connect(url: str) -> AsyncEngine:
-    """Create the engine for url (SQLite or PostgreSQL) and make it the server's."""
+    """Create the engine for url (a SQLite file) and make it the server's."""
     global engine
-    backend = sa.engine.make_url(url).get_backend_name()
-    if backend not in ("sqlite", "postgresql"):
-        raise SystemExit("collab server: COLLAB_DATABASE_URL must be sqlite+aiosqlite:///FILE or "
-                         "postgresql+asyncpg://USER:PASSWORD@HOST/DATABASE")
-    if backend == "postgresql":
-        try:
-            import asyncpg  # noqa: F401
-        except ImportError:
-            raise SystemExit("collab server: PostgreSQL needs the postgres extra: "
-                             "uv tool install 'claude-collab[postgres]'")
-    engine = create_async_engine(url, pool_pre_ping=backend == "postgresql")
-    if backend == "sqlite":
-        @event.listens_for(engine.sync_engine, "connect")
-        def on_connect(dbapi_connection, _record):
-            dbapi_connection.isolation_level = None  # transactions are begun below, not by the driver
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
+    if sa.engine.make_url(url).get_backend_name() != "sqlite":
+        raise SystemExit("collab server: COLLAB_DATABASE_URL must be sqlite+aiosqlite:///FILE")
+    engine = create_async_engine(url)
 
-        @event.listens_for(engine.sync_engine, "begin")
-        def on_begin(connection):
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+    @event.listens_for(engine.sync_engine, "connect")
+    def on_connect(dbapi_connection, _record):
+        dbapi_connection.isolation_level = None  # transactions are begun below, not by the driver
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    @event.listens_for(engine.sync_engine, "begin")
+    def on_begin(connection):
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
     return engine
 
 
@@ -309,8 +305,7 @@ def describe() -> str:
 
 def insert_ignore(table: sa.Table, **values):
     """INSERT that does nothing when the row's primary key or a unique key exists."""
-    dialect = postgresql if engine.dialect.name == "postgresql" else sqlite
-    return dialect.insert(table).values(**values).on_conflict_do_nothing()
+    return sqlite.insert(table).values(**values).on_conflict_do_nothing()
 
 
 # ---------- migrations ----------

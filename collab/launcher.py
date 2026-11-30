@@ -1,8 +1,9 @@
 """collab: the one command of collab — run the server, set up a laptop, manage teams, start Claude Code with collab.
 
-    collab server [--host H] [--port P] [--database URL]
-                                                  run the collab server; the first start asks for the Atlassian
-                                                  app's credentials and creates the server key
+    collab server [--lite] [--host H] [--port P] [--database URL]
+                                                  run the collab server; the first start asks for its address
+                                                  and the Atlassian app's credentials, and creates the server key;
+                                                  --lite (first start): no Atlassian or Jira, see below
     collab setup [--server URL]                   install or update the plugin, set the collab server, sign in
     collab login                                  sign in with Atlassian (opens the browser)
     collab logout
@@ -24,14 +25,24 @@
 
 Every other argument is passed to `claude` unchanged. Invite links carry the team key's secret: send them only to the
 invitee, and paste them only into `collab join` or the UI, never into a Claude conversation.
+
+Lite mode (a server started with --lite): no Atlassian sign-in and no Jira. `collab login` signs in with a name you
+choose, `collab name NAME` changes it. Tasks are created in the UI (collab ui), each with its own members; invite links,
+members and leaving are handled per task in the UI, and `collab join LINK` joins a task.
+
+collab-lite: the same commands, for lite mode only, kept apart from a full collab setup on the same machine:
+`collab-lite server` runs a lite server with its own settings, key and database (~/.config/collab-lite,
+~/.local/share/collab-lite), and the other commands use their own sign-in, keys and gateway (the profile "lite").
 """
 
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 import webbrowser
 from pathlib import Path
 
@@ -43,7 +54,8 @@ LOGIN_WAIT_SECONDS = 600  # the server's sign-in timeout
 LOGIN_POLL_SECONDS = 1
 
 COMMANDS = {"setup", "login", "logout", "status", "ui", "team", "invite", "join", "remove", "admin", "leave",
-            "account"}
+            "account", "name"}
+TEAM_COMMANDS = {"team", "invite", "remove", "admin", "leave"}  # lite mode: per task, in the UI
 SERVER_COMMANDS = {"server"}
 
 
@@ -154,7 +166,16 @@ def call(method: str, route: str, body=None, timeout: float = 60) -> dict:
 
 def setup(args: list[str], sign_in: bool = True) -> None:
     import local
-    server = option(args, "--server") or ask("Collab server address", local.server_url())
+    server = (option(args, "--server") or ask("Collab server address", local.server_url())).rstrip("/")
+    if not local.secure_url(server):
+        sys.exit(f"collab: the server address must start with https:// (http only on this machine or a private "
+                 f"network): {server}")
+    try:
+        mode = local.server_mode(server)
+    except local.GatewayError as e:
+        sys.exit(f"collab: {e}")
+    if lite_only and mode != "lite":
+        sys.exit(f"collab-lite: {server} is a full collab server (Atlassian and Jira); use collab for it")
     note("Installing the collab plugin in Claude Code…")
     try:
         # Re-adding refreshes the marketplace, so an upgraded collab package brings its newer plugin.
@@ -166,20 +187,23 @@ def setup(args: list[str], sign_in: bool = True) -> None:
             claude("plugin", "install", PLUGIN)
     except subprocess.CalledProcessError as e:
         sys.exit(f"collab: `{' '.join(e.cmd)}` failed:\n{(e.stderr or e.stdout).strip()}")
-    previous = local.server_url()
     try:
-        local.set_server(server)
+        local.set_server(server, mode)
+        local.stop()  # a running gateway keeps its server and code until it starts again
     except local.GatewayError as e:
         sys.exit(f"collab: {e}")
-    if previous and previous != server.rstrip("/") and local.alive(local.base_url()):
-        note("The server changed: stop the running gateway (collab logout, then restart your session).")
-    done(f"Server {server}")
+    done(f"Server {server}" + ("  " + styled("lite mode", "2") if mode == "lite" else ""))
     if sign_in:
         login()
 
 
 def login(as_step: bool = False) -> None:
-    """Sign in with Atlassian in the browser, when not signed in. as_step: show it as a step of the setup."""
+    """Sign in with Atlassian in the browser (in lite mode with a name), when not signed in. as_step: show it as a step
+    of the setup."""
+    import local
+    if local.lite():
+        register(as_step)
+        return
     status = call("GET", "/local/status")
     if status["signedIn"]:
         done(f"Signed in to collab as {status['user']['name']}  "
@@ -201,13 +225,31 @@ def login(as_step: bool = False) -> None:
             return
         if (status.get("login") or {}).get("state") == "failed":
             sys.exit(f"collab: sign-in failed: {status['login']['error']}")
-    sys.exit("collab: sign-in timed out; run collab login again")
+    import local
+    sys.exit(f"collab: sign-in timed out; run {local.CLI} login again")
+
+
+def register(as_step: bool = False) -> None:
+    """Lite mode: sign in with this laptop's keys and a name teammates see, when not signed in."""
+    status = call("GET", "/local/status")
+    if status["signedIn"]:
+        done(f"Signed in to collab as {status['user']['name']}")
+        return
+    if not interactive():
+        import local
+        sys.exit(f"collab: run {local.CLI} login in a terminal to sign in")
+    if as_step:
+        step("Sign in", "with the name your teammates see")
+    name = ask("Your name")
+    user = call("POST", "/local/register", {"name": name})["user"]
+    done(f"Signed in to collab as {user['name']}")
 
 
 # ---------- first run: `collab` asks for whatever is missing ----------
 
 INVITE_PREFIX = "collab-invite:"
 UNRECOVERABLE = "If every member loses their keys (all their laptops), the team's data cannot be recovered."
+UNRECOVERABLE_TASK = "If every member loses their keys (all their laptops), the task's data cannot be recovered."
 
 
 def interactive() -> bool:
@@ -220,9 +262,10 @@ def invite_server(link: str) -> str:
 
 
 def join(link: str) -> None:
+    import local
     t = call("POST", "/local/join", {"link": link.strip()}, timeout=120)
-    done(f"Joined team {t['name']}")
-    note(UNRECOVERABLE)
+    done(f"Joined {'task' if local.lite() else 'team'} {t['name']}")
+    note(UNRECOVERABLE_TASK if local.lite() else UNRECOVERABLE)
 
 
 def prepare() -> None:
@@ -232,7 +275,7 @@ def prepare() -> None:
     invite = None
     if not plugin_installed() or not local.server_url():
         if not interactive():
-            sys.exit("collab: run collab once in a terminal to set it up")
+            sys.exit(f"collab: run {local.CLI} once in a terminal to set it up")
         print(styled("Setting up collab", "1") + styled("  · each question is asked once", "2"))
         step("Server")
         answer = ask("Invite link, or the collab server address")
@@ -241,8 +284,10 @@ def prepare() -> None:
         setup(["--server", invite_server(answer) if invite else answer], sign_in=False)
     login(as_step=interactive())
     if invite:
-        step("Team")
+        step("Task" if local.lite() else "Team")
         join(invite)
+    elif local.lite():
+        pass  # tasks are created and joined in the UI
     elif not call("GET", "/local/status")["teams"] and interactive():
         step("Team", "you are in no team yet")
         answer = ask("Invite link to join a team, or a name to create one")
@@ -253,7 +298,7 @@ def prepare() -> None:
             done(f"Created team {t['name']}")
             note("Invite members with: collab invite EMAIL")
             note(UNRECOVERABLE)
-    if interactive():
+    if interactive() and not local.lite():
         connect_jira()
     if shown_steps:
         print(f"\n{styled('Starting Claude Code…', '2')}\n")
@@ -313,10 +358,15 @@ def connect_jira() -> None:
 
 def show_status() -> None:
     s = call("GET", "/local/status")
-    print(f"server   {s['server']}\nprofile  {s['profile']}\nUI       {s['uiUrl']}")
-    print(f"user     {s['user']['name']} <{s['user']['email']}>" if s["signedIn"] else "user     not signed in")
+    lite = s.get("mode") == "lite"
+    print(f"server   {s['server']}{'  (lite mode)' if lite else ''}\nprofile  {s['profile']}\nUI       {s['uiUrl']}")
+    email = (s.get("user") or {}).get("email")
+    print(f"user     {s['user']['name']}{f' <{email}>' if email else ''}" if s["signedIn"] else "user     not signed in")
     for t in s["teams"]:
-        print(f"team     {t['name']} ({t['id']}){'  (active)' if t['id'] == s['activeTeam'] else ''}")
+        if lite:
+            print(f"task     {t['name']}")
+        else:
+            print(f"team     {t['name']} ({t['id']}){'  (active)' if t['id'] == s['activeTeam'] else ''}")
 
 
 def show_team() -> None:
@@ -334,7 +384,17 @@ def show_team() -> None:
 
 
 def command(args: list[str]) -> None:
+    import local
     name, rest = args[0], args[1:]
+    if local.lite() and (name in TEAM_COMMANDS or (name == "team" and rest)):
+        sys.exit("collab: this server runs in lite mode: invites, members and leaving are per task, in the UI "
+                 f"({local.CLI} ui)")
+    if name == "name" and len(rest) == 1:
+        if not local.lite():
+            sys.exit("collab: your name comes from your Atlassian account")
+        call("POST", "/local/name", {"name": rest[0]})
+        done(f"Your name is now {rest[0]}")
+        return
     if name == "setup":
         setup(rest)
     elif name == "login":
@@ -417,35 +477,80 @@ def read_settings(path: Path) -> dict[str, str]:
     return dict(line.split("=", 1) for line in lines if "=" in line and not line.lstrip().startswith("#"))
 
 
-def server_command(args: list[str]) -> None:
-    """Run the server. The first start asks for the Atlassian app's client id and secret (saved, readable only by this
-    user) and creates the server key, so nothing has to be prepared by hand. The environment still wins, for servers
-    whose secrets come from a secrets manager."""
-    import getpass
+def lan_address() -> str | None:
+    """This machine's address on its network (the one its default route uses), e.g. 192.168.1.20. No packet is sent:
+    connecting a UDP socket only chooses the route."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("10.254.254.254", 1))
+            return sock.getsockname()[0]
+    except OSError:
+        return None
 
+
+def server_command(args: list[str], lite_only: bool = False) -> None:
+    """Run the server. The first start asks for the address people reach the server at and the Atlassian app's client
+    id and secret (saved, readable only by this user) and creates the server key, so nothing has to be prepared by
+    hand. --lite on the first start makes a lite server: no Atlassian app, and the address defaults to this machine's
+    address on its network. The environment still wins, for servers whose secrets come from a secrets manager.
+    lite_only (collab-lite server): always lite, with its own settings, key and database."""
     from collab.server import config
     from collab.server import main as run_server
 
+    args = list(args)
+    lite_flag = "--lite" in args or lite_only
+    if "--lite" in args:
+        args.remove("--lite")
+    if lite_only:
+        config.CONFIG_DIR = config.LITE_CONFIG_DIR
+        config.SETTINGS_FILE = config.LITE_CONFIG_DIR / "server.env"
+        config.DEFAULT_KEY_FILE = config.LITE_CONFIG_DIR / "server.key"
+        if "--database" not in args and not os.environ.get("COLLAB_DATABASE_URL"):
+            args += ["--database", f"sqlite+aiosqlite:///{config.LITE_DATA_DIR / 'collab.db'}"]
     port = option(list(args), "--port") or str(config.DEFAULT_PORT)
-    public_url = os.environ.get("COLLAB_PUBLIC_URL") or f"http://localhost:{port}"
     saved = read_settings(config.SETTINGS_FILE)
     for key, value in saved.items():
         os.environ.setdefault(key, value)
-    if not (os.environ.get("COLLAB_ATLASSIAN_CLIENT_ID") and os.environ.get("COLLAB_ATLASSIAN_CLIENT_SECRET")):
+    asked = {}
+    if lite_flag:
+        if os.environ.get("COLLAB_PUBLIC_URL") and os.environ.get("COLLAB_MODE", "full") != "lite":
+            sys.exit("collab server: this server is set up in full mode (Atlassian and Jira); it cannot be switched "
+                     f"to lite. Its settings are in {config.SETTINGS_FILE}")
+        if os.environ.get("COLLAB_MODE") != "lite":
+            asked["COLLAB_MODE"] = os.environ["COLLAB_MODE"] = "lite"
+    lite = os.environ.get("COLLAB_MODE") == "lite"
+    if not os.environ.get("COLLAB_PUBLIC_URL"):
+        if not sys.stdin.isatty():
+            sys.exit("collab server: start it once in a terminal to enter the server's address")
+        print("First start" + (" in lite mode (no Atlassian or Jira)." if lite else "."))
+        lan = lan_address() if lite else None
+        while True:
+            url = ask("Address people reach this server at" + (
+                " (on this network)" if lite else " (e.g. https://collab.example.com)"),
+                default=f"http://{lan or 'localhost'}:{port}").rstrip("/")
+            if config.secure_url(url):
+                break
+            problem("Use an https:// address (http:// only on this machine or a private network).")
+        asked["COLLAB_PUBLIC_URL"] = url
+        os.environ["COLLAB_PUBLIC_URL"] = url
+    host = urllib.parse.urlsplit(os.environ["COLLAB_PUBLIC_URL"]).hostname
+    if "--host" not in args and host not in config.LOCAL_HOSTS:
+        note(f"Others reach this server at {os.environ['COLLAB_PUBLIC_URL']} only when it listens on the network: "
+             "start it with --host 0.0.0.0")
+    if not lite and not (os.environ.get("COLLAB_ATLASSIAN_CLIENT_ID") and os.environ.get("COLLAB_ATLASSIAN_CLIENT_SECRET")):
         if not sys.stdin.isatty():
             sys.exit("collab server: start it once in a terminal to enter the Atlassian app's client id and secret")
-        print("First start. Create an Atlassian OAuth 2.0 app (README.md, Server) with the callback URL\n"
-              f"  {public_url}/auth/callback\nand paste its credentials:")
-        client_id = ask("Client ID")
-        secret = ""
-        while not secret:
-            secret = getpass.getpass("Secret (not shown): ").strip()
-        saved.update(COLLAB_ATLASSIAN_CLIENT_ID=client_id, COLLAB_ATLASSIAN_CLIENT_SECRET=secret)
+        print("Create an Atlassian OAuth 2.0 app (README.md, Server) with the callback URL\n"
+              f"  {os.environ['COLLAB_PUBLIC_URL'].rstrip('/')}/auth/callback\nand paste its credentials:")
+        asked["COLLAB_ATLASSIAN_CLIENT_ID"] = ask("Client ID")
+        asked["COLLAB_ATLASSIAN_CLIENT_SECRET"] = ask("Secret", secret=True)
+        os.environ.update(asked)
+    if asked:
+        saved.update(asked)
         config.CONFIG_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd = os.open(config.SETTINGS_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write("".join(f"{k}={v}\n" for k, v in saved.items()))
-        os.environ.update(COLLAB_ATLASSIAN_CLIENT_ID=client_id, COLLAB_ATLASSIAN_CLIENT_SECRET=secret)
         print(f"Saved in {config.SETTINGS_FILE}.")
     using_default_key = not os.environ.get("COLLAB_SERVER_KEY_FILE") and not os.environ.get("COLLAB_SERVER_KEY")
     if using_default_key and not config.DEFAULT_KEY_FILE.exists():
@@ -454,12 +559,16 @@ def server_command(args: list[str]) -> None:
     run_server(args[1:])
 
 
+LITE_PROFILE = "lite"  # collab-lite's sign-in, keys and gateway on a laptop
+lite_only = False  # run as collab-lite
+
+
 def main() -> None:
     args = sys.argv[1:]
     if args[:1] and args[0] in SERVER_COMMANDS:
-        server_command(args)
+        server_command(args, lite_only)
         return
-    profile = option(args, "--profile")
+    profile = option(args, "--profile") or (LITE_PROFILE if lite_only else None)
     if profile:
         os.environ["COLLAB_PROFILE"] = profile
     sys.path.insert(0, str(PLUGIN_DIR))  # local.py, shared with the plugin; reads COLLAB_PROFILE on import
@@ -473,6 +582,13 @@ def main() -> None:
     prepare()
     os.environ["COLLAB_LAUNCHED"] = "1"  # the plugin shares sessions started with `collab` only, not plain `claude`
     os.execvp("claude", ["claude", *args])
+
+
+def main_lite() -> None:
+    """collab-lite: collab for lite servers only, apart from a full collab setup on the same machine."""
+    global lite_only
+    lite_only = True
+    main()
 
 
 if __name__ == "__main__":

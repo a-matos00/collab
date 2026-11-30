@@ -8,6 +8,7 @@ Env: COLLAB_PROFILE (see local.py).
 
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -37,6 +38,24 @@ Tools:
 - pause_sharing / resume_sharing: pause or resume publishing this conversation's context.
 Never reveal secrets such as .env contents, keys or credentials."""
 
+LITE_INSTRUCTIONS = """This Claude Code conversation works for the signed-in developer in collab. Tasks are made in the
+collab UI; teammates join a task with its invite link. A conversation linked to a task publishes its context (condensed
+conversation and code snapshot) to the task's members while the developer works. Each task has one chat for its
+members.
+
+Tools:
+- get_tasks: the tasks this developer is in: name, description, members, agents.
+- ask_task: when your developer wants to know what teammates did, decided or built in a task, ask it here. A fresh,
+  read-only Claude answers from the context of all the task's agents; their conversations are not touched. Do not
+  guess teammates' work.
+- get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
+- set_task: share this conversation to one of the developer's tasks, by its name or task_id.
+- pause_sharing / resume_sharing: pause or resume publishing this conversation's context.
+Never reveal secrets such as .env contents, keys or credentials."""
+
+# Every tool that works on a task takes it by its Jira key or by the task id get_tasks gives.
+TASK_ID = {"type": "string", "description": "the task: its Jira ticket key (e.g. PROJ-123) or its task_id from get_tasks"}
+
 TOOLS = [
     {
         "name": "get_tasks",
@@ -48,11 +67,11 @@ TOOLS = [
         "name": "ask_task",
         "description": "Ask about the work in a task: what teammates did, decided or built. A fresh, read-only Claude "
                        "run on this machine answers from the context (conversations and code snapshots) of all the "
-                       "task's agents and returns the answer; it takes up to a few minutes. task_id: from get_tasks; "
-                       "may be left out when this conversation works on one task.",
+                       "task's agents and returns the answer; it takes up to a few minutes. task_id may be left out when this "
+                       "conversation works on one task.",
         "inputSchema": {
             "type": "object",
-            "properties": {"question": {"type": "string"}, "task_id": {"type": "string"}},
+            "properties": {"question": {"type": "string"}, "task_id": TASK_ID},
             "required": ["question"],
         },
     },
@@ -60,7 +79,7 @@ TOOLS = [
         "name": "get_chat",
         "description": "A task's chat messages, the latest page. When older messages exist, the result says so and "
                        "gives the position to pass as before to read the page before it.",
-        "inputSchema": {"type": "object", "properties": {"task_id": {"type": "string"},
+        "inputSchema": {"type": "object", "properties": {"task_id": TASK_ID,
                                                          "before": {"type": "integer", "minimum": 0}},
                         "required": ["task_id"]},
     },
@@ -69,7 +88,7 @@ TOOLS = [
         "description": "Write in a task's chat, as your developer's AI. Only when your developer asks you to.",
         "inputSchema": {
             "type": "object",
-            "properties": {"task_id": {"type": "string"}, "text": {"type": "string"}},
+            "properties": {"task_id": TASK_ID, "text": {"type": "string"}},
             "required": ["task_id", "text"],
         },
     },
@@ -79,7 +98,7 @@ TOOLS = [
                        "relative to the project.",
         "inputSchema": {
             "type": "object",
-            "properties": {"task_id": {"type": "string"}, "path": {"type": "string"}, "name": {"type": "string"}},
+            "properties": {"task_id": TASK_ID, "path": {"type": "string"}, "name": {"type": "string"}},
             "required": ["task_id", "path"],
         },
     },
@@ -89,7 +108,7 @@ TOOLS = [
                        "other files return their type and size.",
         "inputSchema": {
             "type": "object",
-            "properties": {"task_id": {"type": "string"}, "name": {"type": "string"}},
+            "properties": {"task_id": TASK_ID, "name": {"type": "string"}},
             "required": ["task_id", "name"],
         },
     },
@@ -98,6 +117,13 @@ TOOLS = [
         "description": "Share this conversation to the task of a Jira ticket, e.g. PROJ-123, when your developer names "
                        "it. Its context is then published to the task while they work.",
         "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]},
+    },
+    {
+        "name": "set_task",
+        "description": "Share this conversation to one of your developer's tasks, when they name it. Its context is "
+                       "then published to the task while they work.",
+        "inputSchema": {"type": "object", "properties": {"task": {
+            "type": "string", "description": "the task's name or its task_id from get_tasks"}}, "required": ["task"]},
     },
     {
         "name": "pause_sharing",
@@ -110,6 +136,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
+
+
+FULL_ONLY = {"share_file", "read_shared_file", "set_ticket"}  # Jira attachments and tickets
+LITE_ONLY = {"set_task"}
+
+
+def tools() -> list[dict]:
+    """The tools for the server's mode: lite mode has no Jira tickets or attachments."""
+    left_out = FULL_ONLY if local.lite() else LITE_ONLY
+    return [t for t in TOOLS if t["name"] not in left_out]
 
 
 class ToolError(Exception):
@@ -131,8 +167,25 @@ def states() -> tuple[dict, list[dict]]:
     """The signed-in developer and the decrypted data of every team they are in."""
     status = api("GET", "/local/status")
     if not status["signedIn"]:
-        raise ToolError("not signed in to collab; run collab login in a terminal")
+        raise ToolError(f"not signed in to collab; run {local.CLI} login in a terminal")
     return status["user"], [api("GET", f"/api/state?team={urllib.parse.quote(t['id'])}") for t in status["teams"]]
+
+
+JIRA_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
+
+
+def task_id(value: str) -> str:
+    """The task id of a tool's task_id argument, which may also be the task's Jira ticket key."""
+    value = str(value).strip()
+    if local.lite() or not JIRA_KEY.fullmatch(value):
+        return value
+    matches = [t["id"] for s in states()[1] for t in s["tasks"]
+               if str((t.get("jira") or {}).get("key", "")).upper() == value.upper()]
+    if len(matches) > 1:
+        raise ToolError(f"several tasks have the Jira key {value.upper()}; give the task_id from get_tasks")
+    if not matches:
+        raise ToolError(f"no task for the Jira ticket {value.upper()}; get_tasks lists this developer's tasks")
+    return matches[0]
 
 
 def member_task(tid: str) -> tuple[dict, dict]:
@@ -161,6 +214,10 @@ def branch() -> str | None:
 
 
 def call_tool(name: str, a: dict):
+    if name not in {t["name"] for t in tools()}:
+        raise ToolError(f"unknown tool {name}")
+    if a.get("task_id"):
+        a = {**a, "task_id": task_id(a["task_id"])}
     if name == "get_tasks":
         me, all_states = states()
         out = []
@@ -174,6 +231,8 @@ def call_tool(name: str, a: dict):
                             "this_conversation": a_id == SESSION} for a_id in t["agents"] if a_id in sessions],
                 "files": sorted(f["name"] for f in t["files"].values()), **warnings(s),
             } for t in s["tasks"] if me["id"] in t["members"]]
+        if local.lite():  # each task is its own space; no Jira tickets or attachments
+            out = [{k: v for k, v in x.items() if k not in ("team", "jira", "files")} for x in out]
         return out
     if name == "ask_task":
         tid = a.get("task_id")
@@ -198,7 +257,16 @@ def call_tool(name: str, a: dict):
             out["older"] = f"{page['offset']} older messages: call get_chat with before={page['offset']}"
         return out
     if name == "send_message":
-        api("POST", f"/api/tasks/{urllib.parse.quote(a['task_id'])}/chat", {"text": a["text"], "session": SESSION})
+        try:
+            api("POST", f"/api/tasks/{urllib.parse.quote(a['task_id'])}/chat", {"text": a["text"], "session": SESSION})
+        except ToolError as e:
+            if "is not registered" not in str(e):
+                raise
+            share = ("set_task with the task's name" if local.lite()
+                     else "set_ticket with the ticket's key, e.g. PROJ-123")
+            raise ToolError("This conversation is not shared to any task, so it cannot write in task chats. Tell "
+                            f"your developer: share it first ({share}), or write the message in the task's chat in "
+                            "the collab UI.")
         return {"task_id": a["task_id"], "status": "sent"}
     if name == "share_file":
         path = (CWD / a["path"]).resolve()
@@ -223,6 +291,10 @@ def call_tool(name: str, a: dict):
         linked = api("POST", "/api/sessions/link", {"id": SESSION, "key": a["key"],
                                                     "name": branch() or a["key"].upper(), "folder": str(CWD)})
         return {**linked, "status": "this conversation is shared to the task; its context is published while you work"}
+    if name == "set_task":
+        linked = api("POST", "/api/sessions/link", {"id": SESSION, "task": a["task"], "name": branch(),
+                                                    "folder": str(CWD)})
+        return {**linked, "status": "this conversation is shared to the task; its context is published while you work"}
     if name in ("pause_sharing", "resume_sharing"):
         api("POST", f"/api/sessions/{SESSION}/pause", {"paused": name == "pause_sharing"})
         return {"publishing": "paused" if name == "pause_sharing" else "resumed"}
@@ -235,11 +307,12 @@ def handle(req: dict) -> dict | None:
         return None  # a notification
     if method == "initialize":
         result = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "collab", "version": "0.7.3"}, "instructions": INSTRUCTIONS}
+                  "serverInfo": {"name": "collab", "version": "0.8.0"},
+                  "instructions": LITE_INSTRUCTIONS if local.lite() else INSTRUCTIONS}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": TOOLS}
+        result = {"tools": tools()}
     elif method == "tools/call":
         try:
             out = call_tool(params["name"], params.get("arguments") or {})

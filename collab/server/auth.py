@@ -1,4 +1,9 @@
-"""Authentication: session tokens, the request's user and device, team access, Atlassian sign-in, and rate limits.
+"""Authentication: session tokens, the request's user and device, team access, Atlassian sign-in (full mode), device
+registration (lite mode), and rate limits.
+
+Lite mode has no sign-in service: a laptop registers its device keys, signed with them, and gets an account of its
+own; the same keys registering again (an expired session) get a new session token for the same account. Access to
+data comes only from invite links (teams.py).
 
 Sign-in: the gateway starts it and opens the browser; after Atlassian, the browser is sent back to the gateway on
 127.0.0.1 with a one-time code, and only that gateway can exchange the code for the session token. A sign-in link
@@ -7,11 +12,14 @@ someone else started therefore never gives them a token (the browser returns to 
 import collections
 import hashlib
 import html
+import json
 import secrets
 import time
 import urllib.parse
 
 import httpx
+import nacl.exceptions
+import nacl.signing
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -19,7 +27,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from . import db
-from .common import email_hash, new_id
+from .common import b64d, email_hash, new_id
 from .config import (
     ATLASSIAN_SCOPES,
     CONFIG,
@@ -121,6 +129,22 @@ def public_user(u: dict) -> dict:
     return {"id": u["id"]}
 
 
+@router.get("/api/info")
+async def info():
+    """What a laptop needs before signing in: the server's mode."""
+    return {"mode": "lite" if CONFIG.lite else "full"}
+
+
+def full_mode() -> None:
+    if CONFIG.lite:
+        raise HTTPException(404, "this collab server runs in lite mode: it has no Atlassian sign-in or Jira")
+
+
+def lite_mode() -> None:
+    if not CONFIG.lite:
+        raise HTTPException(404, "this collab server signs in with Atlassian")
+
+
 # ---------- sign-in ----------
 
 
@@ -159,6 +183,7 @@ class LoginStartIn(BaseModel):
 
 @router.post("/auth/start")
 async def login_start(b: LoginStartIn, request: Request):
+    full_mode()
     limit(f"start:{client_ip(request)}")
     if not CONFIG.client_id:
         raise HTTPException(503, "the server has no Atlassian app configured")
@@ -239,6 +264,7 @@ class LoginFinishIn(BaseModel):
 @router.post("/auth/finish")
 async def login_finish(b: LoginFinishIn, request: Request):
     """The gateway exchanges the code from the browser's return for the session token, once."""
+    full_mode()
     limit(f"finish:{client_ip(request)}")
     login = logins.get(b.id)
     if not login or login["expiresAt"] < time.time() or not login["code"] \
@@ -263,6 +289,46 @@ async def login_finish(b: LoginFinishIn, request: Request):
                                                        device_id=device["id"],
                                                        expires_at=time.time() + SESSION_TOKEN_SECONDS))
     return {"token": token, "device": device["id"], "user": user}
+
+
+class RegisterIn(BaseModel):
+    encPk: str
+    signPk: str
+    at: float  # when the laptop signed this request
+    signature: str  # by signPk, over {encPk, signPk, server, at}
+
+
+@router.post("/auth/register")
+async def register(b: RegisterIn, request: Request):
+    """Lite mode: a session token for these device keys. New keys get a new account and device; keys registered before
+    get a new token for their account. The signature shows the laptop holds the keys, and its time limits a replay to
+    LOGIN_SECONDS."""
+    lite_mode()
+    limit(f"register:{client_ip(request)}")
+    if abs(time.time() - b.at) > LOGIN_SECONDS:
+        raise HTTPException(400, "the request is too old, or this laptop's clock is wrong")
+    try:
+        nacl.signing.VerifyKey(b64d(b.signPk)).verify(
+            json.dumps({"kind": "register", "encPk": b.encPk, "signPk": b.signPk, "server": CONFIG.public_url,
+                        "at": b.at}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(),
+            b64d(b.signature))
+    except (nacl.exceptions.BadSignatureError, ValueError, TypeError):
+        raise HTTPException(400, "invalid signature (is the laptop set up for this server's address?)")
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    async with db.transaction() as conn:
+        device = await active_device(conn, b.signPk)
+        if device and device["enc_pk"] != b.encPk:
+            raise HTTPException(403, "these device keys belong to another device")
+        if not device:
+            uid = new_id()
+            await conn.execute(sa.insert(db.users).values(id=uid, email_hash=None, created_at=now))
+            device = {"id": new_id(), "user_id": uid, "enc_pk": b.encPk, "sign_pk": b.signPk, "created_at": now,
+                      "revoked_at": None}
+            await conn.execute(sa.insert(db.devices).values(**device))
+        await conn.execute(sa.insert(db.tokens).values(hash=token_hash(token), user_id=device["user_id"],
+                                                       device_id=device["id"], expires_at=now + SESSION_TOKEN_SECONDS))
+    return {"token": token, "device": device["id"], "user": {"id": device["user_id"]}}
 
 
 @router.post("/auth/logout")
