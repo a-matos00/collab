@@ -1,14 +1,3 @@
-"""Authentication: session tokens, the request's user and device, team access, Atlassian sign-in (full mode), device
-registration (lite mode), and rate limits.
-
-Lite mode has no sign-in service: a laptop registers its device keys, signed with them, and gets an account of its
-own; the same keys registering again (an expired session) get a new session token for the same account. Access to
-data comes only from invite links (teams.py).
-
-Sign-in: the gateway starts it and opens the browser; after Atlassian, the browser is sent back to the gateway on
-127.0.0.1 with a one-time code, and only that gateway can exchange the code for the session token. A sign-in link
-someone else started therefore never gives them a token (the browser returns to the victim's own laptop)."""
-
 import collections
 import hashlib
 import html
@@ -42,9 +31,6 @@ router = APIRouter()
 
 
 class Caller:
-    """The signed-in user ({id, emailHash}) and device ({id, user, encPk, signPk, createdAt, revokedAt}) of a
-    request."""
-
     def __init__(self, user: dict, device: dict):
         self.user, self.device = user, device
 
@@ -53,11 +39,10 @@ class Caller:
         return self.user["id"]
 
 
-recent: dict[str, collections.deque] = {}  # rate limit key -> times of its recent requests
+recent: dict[str, collections.deque] = {}
 
 
 def limit(key: str) -> None:
-    """At most RATE_LIMIT requests per RATE_WINDOW_SECONDS for a key (an IP address or account and an action)."""
     now = time.monotonic()
     times = recent.setdefault(key, collections.deque())
     while times and times[0] < now - RATE_WINDOW_SECONDS:
@@ -65,7 +50,7 @@ def limit(key: str) -> None:
     if len(times) >= RATE_LIMIT:
         raise HTTPException(429, "too many requests; try again in a minute")
     times.append(now)
-    if len(recent) > 100_000:  # forget idle keys
+    if len(recent) > 100_000:
         for k in [k for k, v in recent.items() if not v or v[-1] < now - RATE_WINDOW_SECONDS]:
             del recent[k]
 
@@ -84,8 +69,6 @@ def device_view(d: dict) -> dict:
 
 
 async def caller(request: Request) -> Caller:
-    """The signed-in user and device of a request (Authorization: Bearer <session token>). Each use extends the
-    token's life."""
     auth = request.headers.get("authorization", "")
     token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
     if not token:
@@ -113,8 +96,6 @@ async def get_team(conn: AsyncConnection, tid: str, lock: bool = False) -> dict:
 
 
 async def team_access(conn: AsyncConnection, tid: str, c: Caller, lock: bool = False) -> dict:
-    """The team's row, when the caller is a member and their device is one of its devices (not removed). lock: for a
-    change of the team's data, which then waits for other changes of the team to be committed."""
     team = await get_team(conn, tid, lock)
     member = await db.one(conn, sa.select(db.team_members.c.member).where(
         db.team_members.c.team_id == tid, db.team_members.c.user_id == c.id))
@@ -131,7 +112,6 @@ def public_user(u: dict) -> dict:
 
 @router.get("/api/info")
 async def info():
-    """What a laptop needs before signing in: the server's mode."""
     return {"mode": "lite" if CONFIG.lite else "full"}
 
 
@@ -143,9 +123,6 @@ def full_mode() -> None:
 def lite_mode() -> None:
     if not CONFIG.lite:
         raise HTTPException(404, "this collab server signs in with Atlassian")
-
-
-# ---------- sign-in ----------
 
 
 class AtlassianError(Exception):
@@ -172,13 +149,13 @@ async def exchange(grant: dict) -> dict:
         "client_id": CONFIG.client_id, "client_secret": CONFIG.client_secret, **grant})
 
 
-logins: dict[str, dict] = {}  # login id -> {state, port, encPk, signPk, expiresAt, code, result}
+logins: dict[str, dict] = {}
 
 
 class LoginStartIn(BaseModel):
     encPk: str
     signPk: str
-    port: int  # the starting gateway's port on 127.0.0.1, where the browser returns
+    port: int
 
 
 @router.post("/auth/start")
@@ -206,7 +183,6 @@ def page(title: str, text: str, status: int = 200) -> HTMLResponse:
 
 
 def back_to_gateway(lid: str, login: dict, **params) -> RedirectResponse:
-    """Send the browser back to the gateway that started the sign-in, on the laptop it runs on."""
     query = urllib.parse.urlencode({"id": lid, **params})
     return RedirectResponse(f"http://127.0.0.1:{login['port']}/local/login/done?{query}", 303)
 
@@ -229,13 +205,11 @@ async def login_callback(state: str = "", code: str = "", error: str = ""):
 
 
 async def active_device(conn: AsyncConnection, sign_pk: str) -> dict | None:
-    """The device (not revoked) with these signing keys."""
     return await db.one(conn, sa.select(db.devices).where(db.devices.c.sign_pk == sign_pk,
                                                           db.devices.c.revoked_at.is_(None)))
 
 
 async def sign_in(login: dict, code: str) -> dict | str:
-    """The session of an Atlassian sign-in: {user}, or why it failed."""
     try:
         tokens = await exchange({"grant_type": "authorization_code", "code": code,
                                  "redirect_uri": f"{CONFIG.public_url}/auth/callback"})
@@ -251,19 +225,16 @@ async def sign_in(login: dict, code: str) -> dict | str:
         device = await active_device(conn, login["signPk"])
     if device and (device["user_id"] != aid or device["enc_pk"] != login["encPk"]):
         return "these device keys belong to another account"
-    # The name and email go only to the gateway that finishes the sign-in (it keeps them and uploads them encrypted to
-    # its teams); they are held here until then, not stored.
     return {"user": {"id": aid, "name": me.get("name") or me.get("nickname") or me["email"], "email": me["email"].lower()}}
 
 
 class LoginFinishIn(BaseModel):
     id: str
-    code: str  # the one-time code the browser brought back to the gateway
+    code: str
 
 
 @router.post("/auth/finish")
 async def login_finish(b: LoginFinishIn, request: Request):
-    """The gateway exchanges the code from the browser's return for the session token, once."""
     full_mode()
     limit(f"finish:{client_ip(request)}")
     login = logins.get(b.id)
@@ -274,10 +245,7 @@ async def login_finish(b: LoginFinishIn, request: Request):
     user = login["result"]["user"]
     token = secrets.token_urlsafe(32)
     async with db.transaction() as conn:
-        # Lock the account, so two sign-ins with the same keys register one device.
         await conn.execute(sa.select(db.users.c.id).where(db.users.c.id == user["id"]).with_for_update())
-        # The device is registered only now, by the gateway the browser returned to. The same keys signing in again
-        # (an expired session) are the same device.
         device = await active_device(conn, login["signPk"])
         if device and (device["user_id"] != user["id"] or device["enc_pk"] != login["encPk"]):
             raise HTTPException(403, "these device keys belong to another account")
@@ -294,15 +262,12 @@ async def login_finish(b: LoginFinishIn, request: Request):
 class RegisterIn(BaseModel):
     encPk: str
     signPk: str
-    at: float  # when the laptop signed this request
-    signature: str  # by signPk, over {encPk, signPk, server, at}
+    at: float
+    signature: str
 
 
 @router.post("/auth/register")
 async def register(b: RegisterIn, request: Request):
-    """Lite mode: a session token for these device keys. New keys get a new account and device; keys registered before
-    get a new token for their account. The signature shows the laptop holds the keys, and its time limits a replay to
-    LOGIN_SECONDS."""
     lite_mode()
     limit(f"register:{client_ip(request)}")
     if abs(time.time() - b.at) > LOGIN_SECONDS:

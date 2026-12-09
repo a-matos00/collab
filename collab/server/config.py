@@ -1,7 +1,4 @@
-"""Server configuration: constants, the mode, the Atlassian OAuth app and server key from the environment, paths."""
-
 import base64
-import ipaddress
 import os
 import re
 import urllib.parse
@@ -10,71 +7,55 @@ from pathlib import Path
 import nacl.secret
 
 DEFAULT_PORT = 4000
-# where the default SQLite database is kept
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "collab"
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "collab"
-DEFAULT_KEY_FILE = CONFIG_DIR / "server.key"  # the server key's default place; `collab server` creates it on first start
-# `collab-lite server` keeps its settings, key and database apart, so a full and a lite server can run on one machine
+DEFAULT_KEY_FILE = CONFIG_DIR / "server.key"
 LITE_DATA_DIR = DATA_DIR.with_name("collab-lite")
 LITE_CONFIG_DIR = CONFIG_DIR.with_name("collab-lite")
-SETTINGS_FILE = CONFIG_DIR / "server.env"  # the Atlassian app's id and secret, saved by `collab server` on first start
+SETTINGS_FILE = CONFIG_DIR / "server.env"
 
-SESSION_TOKEN_SECONDS = 30 * 24 * 3600  # a session token expires after 30 days without use
-LOGIN_SECONDS = 10 * 60  # a browser sign-in must be finished within 10 minutes
+SESSION_TOKEN_SECONDS = 30 * 24 * 3600
+LOGIN_SECONDS = 10 * 60
 INVITE_SECONDS = 24 * 3600
-GATEWAY_PORT = 4100  # each developer's local collab UI; task links in Jira tickets open it
-ATLASSIAN_SCOPES = "read:me"  # the profile, once at sign-in: the server keeps no access to Atlassian
-RATE_LIMIT = 20  # sign-in, invite and join requests allowed per IP address or account ...
-RATE_WINDOW_SECONDS = 60  # ... per minute
+GATEWAY_PORT = 4100
+ATLASSIAN_SCOPES = "read:me"
+RATE_LIMIT = 20
+RATE_WINDOW_SECONDS = 60
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+")
 
 
-MODES = ("full", "lite")  # full: Atlassian sign-in, tasks from Jira; lite: no Atlassian or Jira, tasks made in the UI
+MODES = ("full", "lite")
+# short invite links: 6 characters of invite id, then 10 of secret; no 0, 1, l, o to misread
+INVITE_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
+INSTALL_SOURCE = "git+https://github.com/a-matos00/collab"
 
 
 class Config:
-    """From the environment, read by main(): the mode, the Atlassian OAuth app (sign-in only reads the profile; no
-    Atlassian grant is kept) and the server key, which keys the hashes of members' emails that invites are matched by.
-
-    Lite mode: no Atlassian sign-in and no Jira. A laptop registers its device keys and gets an account; each task is
-    created in the UI as its own encrypted space (a team with one task), and people join a task only with its invite
-    link."""
     lite = False
+    install_source = INSTALL_SOURCE
     client_id = ""
     client_secret = ""
     public_url = f"http://localhost:{DEFAULT_PORT}"
     auth_url = "https://auth.atlassian.com"
     api_url = "https://api.atlassian.com"
     server_key = b""
+    # a shared try-it-out server: people per team, and days a team may go unused before it is deleted (0: no limit)
+    max_team_members = 0
+    retention_days = 0
 
 
 CONFIG = Config()
 
 
-def private_host(host: str | None) -> bool:
-    """This machine, an address of a private network (e.g. 192.168.1.20, 10.0.0.5), or a .local name of the network."""
-    if not host:
-        return False
-    if host in LOCAL_HOSTS or host.endswith(".local"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_private
-    except ValueError:
-        return False
-
-
 def secure_url(url: str) -> bool:
-    """https, or http on this machine or a private network (an office LAN). Elsewhere tokens and Atlassian codes must
-    never travel readable."""
+    """https, or http only on this machine."""
     parts = urllib.parse.urlsplit(url)
-    return parts.scheme == "https" or (parts.scheme == "http" and private_host(parts.hostname))
+    return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOCAL_HOSTS)
 
 
 def write_server_key(path: Path | None = None) -> Path:
-    """Create the server key: 32 random bytes, base64, in a file only this user can read. Never overwrites one:
-    replacing the key makes the stored email hashes useless (open invites stop working; members sign in again)."""
     path = (path or DEFAULT_KEY_FILE).expanduser()
     if path.exists():
         raise SystemExit(f"collab: a server key already exists at {path}; it is kept")
@@ -86,12 +67,6 @@ def write_server_key(path: Path | None = None) -> Path:
 
 
 def configure(env, port: int = DEFAULT_PORT, data_dir: Path | None = None) -> None:
-    """Read the configuration: COLLAB_ATLASSIAN_CLIENT_ID and COLLAB_ATLASSIAN_CLIENT_SECRET (the Atlassian OAuth 2.0
-    app, with callback <COLLAB_PUBLIC_URL>/auth/callback), the server key (keys the email hashes) from
-    COLLAB_SERVER_KEY_FILE, else COLLAB_SERVER_KEY, else DEFAULT_KEY_FILE (made by `collab server`; a secrets
-    manager may mount it elsewhere, never beside the data), and COLLAB_PUBLIC_URL (this server's address as browsers
-    reach it; https unless on this machine or a private network). COLLAB_MODE: full (default) or lite, which needs no
-    Atlassian app."""
     mode = env.get("COLLAB_MODE") or "full"
     if mode not in MODES:
         raise SystemExit(f"collab server: COLLAB_MODE must be one of {', '.join(MODES)}")
@@ -122,8 +97,15 @@ def configure(env, port: int = DEFAULT_PORT, data_dir: Path | None = None) -> No
         env.get("COLLAB_ATLASSIAN_CLIENT_ID", ""), env.get("COLLAB_ATLASSIAN_CLIENT_SECRET", ""), key)
     CONFIG.public_url = (env.get("COLLAB_PUBLIC_URL") or f"http://localhost:{port}").rstrip("/")
     if not secure_url(CONFIG.public_url):
-        raise SystemExit("collab server: COLLAB_PUBLIC_URL must be https (http only on this machine or a private "
-                         "network)")
+        raise SystemExit("collab server: COLLAB_PUBLIC_URL must be https (http only on this machine)")
+    CONFIG.install_source = env.get("COLLAB_INSTALL_SOURCE") or INSTALL_SOURCE
+    for name, attr in (("COLLAB_MAX_TEAM_MEMBERS", "max_team_members"), ("COLLAB_RETENTION_DAYS", "retention_days")):
+        try:
+            value = int(env.get(name) or 0)
+        except ValueError:
+            value = -1
+        if value < 0:
+            raise SystemExit(f"collab server: {name} must be a whole number of 0 or more (0: no limit)")
+        setattr(CONFIG, attr, value)
     CONFIG.auth_url = (env.get("COLLAB_ATLASSIAN_AUTH_URL") or CONFIG.auth_url).rstrip("/")
     CONFIG.api_url = (env.get("COLLAB_ATLASSIAN_API_URL") or CONFIG.api_url).rstrip("/")
-

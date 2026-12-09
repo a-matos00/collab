@@ -1,35 +1,9 @@
-"""Collab server: connects the Claude Code conversations of a team working on the same tasks.
-
-The server never reads team data. Everything developers and their agents write (conversation context, chat,
-task texts, agent names) is encrypted on their laptops with the team key by the collab
-gateway (collab/marketplace/plugins/collab/gateway.py) and stored here as opaque values, also members' names and
-emails, device names and where code snapshots are. Readable here: account ids, team membership, devices and their
-public keys, task and session ids, timestamps and sizes. Emails are kept only as keyed hashes, to match invites. Jira tickets are encrypted too: the server never reaches
-Jira (sign-in only asks Atlassian for the profile); members' gateways poll Jira with their own Jira API tokens and
-upload each ticket encrypted, with Jira's last update time readable so the newest upload wins. Team keys only reach the server wrapped: sealed to a
-device's public key, locked with an invite secret the server never sees, or locked with a newer team key.
-
-Every request is authenticated with a session token from Atlassian sign-in (OAuth 2.0 3LO) and tied to one device
-(one laptop's keys). Members join a team through invites; removing a member or device creates a new team key version,
-uploaded by the remover's gateway in one signed package.
-
-Tasks only come from Jira tickets. A developer's
-Claude Code conversation on a ticket's branch is shared to its task and publishes its context while they work.
-
-Lite mode (COLLAB_MODE=lite) has no Atlassian and no Jira: a laptop registers its device keys for an account, each task
-is made in the UI as a team of its own, and people join a task only with its invite link.
-
-Modules: config (settings, paths), db (the database: tables, transactions, migrations), common (ids, encodings), events
-(live updates, notifications), auth (tokens, Atlassian sign-in), teams, sessions (shared conversations, live context),
-tasks (tasks, agents, the encrypted Jira tickets), chat. This module makes the app, runs the background loops and
-serves the gateways' event streams.
-"""
-
 import argparse
 import asyncio
 import contextlib
 import os
 import time
+import urllib.parse
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -37,16 +11,16 @@ import uvicorn
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import auth, chat, config, db, logs, sessions, tasks, teams
+from . import auth, chat, config, db, join, logs, sessions, tasks, teams, tls
 from .auth import Caller, caller, logins
 from .config import CONFIG, DATA_DIR, DEFAULT_PORT
 from .events import CLOSE, clients, notify, presence, user_team_ids
 
-EXPIRE_SECONDS = 60  # how often expired invites, sign-ins and session tokens are removed
+EXPIRE_SECONDS = 60
+UNUSED_TEAMS_SECONDS = 3600
 
 
 async def expire() -> None:
-    """Remove expired invites, session tokens and sign-ins."""
     now = time.time()
     async with db.transaction() as conn:
         changed = list((await conn.execute(sa.select(db.invites.c.team_id).distinct()
@@ -59,11 +33,20 @@ async def expire() -> None:
 
 
 async def expire_forever() -> None:
+    checked = 0.0
     while True:
         try:
             await expire()
-        except Exception:  # a database outage must not end the loop
+        except Exception:
             logs.log.exception("removing expired data failed")
+        if time.time() - checked >= UNUSED_TEAMS_SECONDS:
+            checked = time.time()
+            try:
+                if deleted := await teams.delete_unused_teams(checked):
+                    logs.log.info("deleted unused teams", extra={"fields": {"teams": deleted,
+                                                                            "days": CONFIG.retention_days}})
+            except Exception:
+                logs.log.exception("deleting unused teams failed")
         await asyncio.sleep(EXPIRE_SECONDS)
 
 
@@ -84,7 +67,6 @@ for module in (auth, teams, sessions, tasks, chat):
 
 @app.get("/health")
 async def health():
-    """For load balancers and monitoring: 200 when the server can use its database, 503 when it cannot."""
     try:
         async with db.transaction() as conn:
             await conn.execute(sa.select(1))
@@ -94,10 +76,11 @@ async def health():
     return {"status": "ok", "database": True}
 
 
+app.include_router(join.router)  # last: its /{code} must not hide other routes
+
+
 @app.get("/api/events")
 async def event_stream(c: Caller = Depends(caller)):
-    """Live updates for a gateway: "update:<team>" when a team's data changed, "context" with a session id when its
-    context grew. The stream also keeps the conversations the gateway reports (POST /api/presence) live."""
     q: asyncio.Queue = asyncio.Queue()
     clients[q] = (c.id, c.device["id"])
 
@@ -123,10 +106,9 @@ async def event_stream(c: Caller = Depends(caller)):
 
 
 class Server(uvicorn.Server):
-    """Ends the event streams when asked to stop: uvicorn waits for open connections before exiting, and an event
-    stream never ends by itself."""
-
     def handle_exit(self, sig, frame) -> None:
+        from collab import https
+        https.stopping.set()  # Caddy, if it runs beside this server, stops with it; that is not a crash
         for q in clients:
             q.put_nowait(CLOSE)
         super().handle_exit(sig, frame)
@@ -149,5 +131,37 @@ def main(argv: list[str] | None = None) -> None:
     fields = {"database": db.describe(), "mode": "lite" if CONFIG.lite else "full"}
     if not CONFIG.lite:
         fields["callback"] = f"{CONFIG.public_url}/auth/callback"
+    tls_files = tls_settings()
+    if os.environ.get("COLLAB_TLS_CERT"):
+        fields["tls"] = "given certificate"
+    elif os.environ.get("COLLAB_TLS") == "letsencrypt":
+        fields["tls"] = "Let's Encrypt, through Caddy"
+        print(f"Teammates join with an invite link, or set up with this address:\n  {CONFIG.public_url}", flush=True)
+    elif tls_files:
+        pin = tls.fingerprint(Path(tls_files["ssl_certfile"]).read_text())
+        fields["tls"] = "self-signed, pinned"
+        fields["address"] = f"{CONFIG.public_url}?pin={pin}"
+        print(f"Teammates join with an invite link, or set up with this address:\n  {CONFIG.public_url}?pin={pin}",
+              flush=True)
     logs.log.info("starting", extra={"fields": fields})
-    Server(uvicorn.Config(app, host=args.host, port=args.port, log_config=None)).run()
+    Server(uvicorn.Config(app, host=args.host, port=args.port, log_config=None, **tls_files)).run()
+
+
+def tls_settings() -> dict[str, str]:
+    """TLS for uvicorn: a certificate given in COLLAB_TLS_CERT and COLLAB_TLS_KEY, else, for a lite server at an https
+    address, its own self-signed one, made on the first start. A full server is usually behind a proxy that holds
+    its certificate, so it serves plain http on this machine unless given one."""
+    cert, key = os.environ.get("COLLAB_TLS_CERT"), os.environ.get("COLLAB_TLS_KEY")
+    if bool(cert) != bool(key):
+        raise SystemExit("collab server: set both COLLAB_TLS_CERT and COLLAB_TLS_KEY, or neither")
+    if cert and key:
+        return {"ssl_certfile": cert, "ssl_keyfile": key}
+    parts = urllib.parse.urlsplit(CONFIG.public_url)
+    # letsencrypt: Caddy, started beside the server by `collab server`, holds the certificate and passes requests on
+    # (uvicorn takes the client's address from Caddy's X-Forwarded-For, as it trusts 127.0.0.1 by default)
+    if not CONFIG.lite or parts.scheme != "https" or os.environ.get("COLLAB_TLS") == "letsencrypt":
+        return {}
+    cert_file, key_file, made = tls.ensure_certificate(config.CONFIG_DIR, parts.hostname)
+    if made:
+        print(f"Made this server's certificate at {cert_file}; laptops pin it through invite links.", flush=True)
+    return {"ssl_certfile": str(cert_file), "ssl_keyfile": str(key_file)}

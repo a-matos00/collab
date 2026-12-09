@@ -1,5 +1,3 @@
-"""Live updates: the gateways' event streams, the conversations they report open, and notifications."""
-
 import asyncio
 import time
 
@@ -9,15 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from . import db
 from .common import new_id
 
-# Event streams of gateways: queue -> (user, device). A gateway's stream also marks the conversations it reports
-# (POST /api/presence) live.
 clients: dict[asyncio.Queue, tuple[str, str]] = {}
-presence: dict[str, set[str]] = {}  # device -> the conversations open on it
+presence: dict[str, set[str]] = {}
 CLOSE = "close"
 
 
 async def team_member_ids(conn: AsyncConnection, tid: str) -> list[str]:
-    """The team's current members, in the order they joined."""
     m = db.team_members
     rows = await conn.execute(sa.select(m.c.user_id).where(m.c.team_id == tid, m.c.member)
                               .order_by(m.c.joined_at, m.c.user_id))
@@ -25,7 +20,6 @@ async def team_member_ids(conn: AsyncConnection, tid: str) -> list[str]:
 
 
 async def next_rev(conn: AsyncConnection, tid: str) -> int:
-    """Count a change to the team's tasks, chat entries or notifications: the count to store with what changed."""
     return (await conn.execute(sa.update(db.teams).where(db.teams.c.id == tid).values(rev=db.teams.c.rev + 1)
                                .returning(db.teams.c.rev))).scalar_one()
 
@@ -36,8 +30,6 @@ async def user_team_ids(conn: AsyncConnection, user: str) -> list[str]:
 
 
 async def notify(*tids: str, event: str = "update") -> None:
-    """Tell the gateways of the teams' members, after the change is committed: "update" (reload) or "context:<session
-    id>" (that context grew)."""
     if not clients or not tids:
         return
     async with db.transaction() as conn:
@@ -67,8 +59,6 @@ def notification_view(n: dict) -> dict:
 
 async def add_notification(conn: AsyncConnection, tid: str, users, actor: str, kind: str, task: str | None = None,
                            notice: str | None = None) -> None:
-    """Notify each of users except the actor. notice: the text, encrypted and signed by the actor's gateway. Repeated
-    activity of the same kind, actor and task merges into the user's latest unread notification, counted."""
     n = db.notifications
     now = time.time()
     for user in dict.fromkeys(users):

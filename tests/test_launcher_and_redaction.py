@@ -1,5 +1,3 @@
-"""The `collab` command's parsing and team commands, and the redaction of secrets from published context."""
-
 import os
 
 import pytest
@@ -7,7 +5,6 @@ import sync
 
 from collab import launcher
 
-# ---------- secrets never leave the laptop in published context ----------
 
 SECRETS = {
     "aws key id": "AKIAABCDEFGHIJKLMNOP",
@@ -51,9 +48,6 @@ def test_ordinary_text_is_kept():
         assert sync.redact_text(text) == text
 
 
-# ---------- the collab command ----------
-
-
 def test_options_and_invite_links():
     args = ["--port", "4001", "--host", "0.0.0.0"]
     assert launcher.option(args, "--port") == "4001" and args == ["--host", "0.0.0.0"]
@@ -77,8 +71,6 @@ def test_read_settings(tmp_path):
 
 
 class Gateway:
-    """The gateway's local API as the commands call it."""
-
     def __init__(self):
         self.calls = []
 
@@ -124,7 +116,7 @@ def test_leaving_and_deleting_need_a_typed_yes_in_a_terminal(gateway, monkeypatc
     monkeypatch.setattr(launcher, "interactive", lambda: True)
     answers = iter(["no", "yes", "yes", "yes"])
     monkeypatch.setattr("builtins.input", lambda _label: next(answers))
-    launcher.command(["leave"])  # answered no: nothing happens
+    launcher.command(["leave"])
     launcher.command(["leave"])
     launcher.command(["team", "delete"])
     launcher.command(["account", "delete"])
@@ -194,11 +186,10 @@ def test_lite_server_first_start_asks_only_for_the_address(tmp_path, monkeypatch
     started = []
     monkeypatch.setattr("collab.server.main", started.append)
     launcher.server_command(["server", "--lite", "--host", "0.0.0.0"])
-    assert asked == ["http://192.168.1.20:4000"] and started == [["--host", "0.0.0.0"]]
+    assert asked == ["https://192.168.1.20:4000"] and started == [["--host", "0.0.0.0"]]
     assert launcher.read_settings(tmp_path / "server.env") == {
-        "COLLAB_MODE": "lite", "COLLAB_PUBLIC_URL": "http://192.168.1.20:4000"}
+        "COLLAB_MODE": "lite", "COLLAB_PUBLIC_URL": "https://192.168.1.20:4000"}
 
-    # Later starts need nothing; a full server cannot be turned into a lite one.
     monkeypatch.delenv("COLLAB_MODE")
     monkeypatch.delenv("COLLAB_PUBLIC_URL")
     launcher.server_command(["server"])
@@ -209,13 +200,27 @@ def test_lite_server_first_start_asks_only_for_the_address(tmp_path, monkeypatch
     with pytest.raises(SystemExit, match="full mode"):
         launcher.server_command(["server", "--lite"])
 
+    (tmp_path / "server.env").write_text("COLLAB_MODE=lite\nCOLLAB_PUBLIC_URL=http://192.168.1.20:4000\n")
+    monkeypatch.delenv("COLLAB_MODE", raising=False)
+    monkeypatch.delenv("COLLAB_PUBLIC_URL", raising=False)
+    launcher.server_command(["server"])
+    assert launcher.read_settings(tmp_path / "server.env")["COLLAB_PUBLIC_URL"] == "https://192.168.1.20:4000"
+    assert len(asked) == 1
+
+
+def test_invite_links_carry_the_server_certificate_pin():
+    link = "collab-invite:https://192.168.1.20:4000/abc123?pin=" + "p" * 43 + "#" + "s" * 43
+    assert launcher.invite_server(link) == "https://192.168.1.20:4000?pin=" + "p" * 43
+    out = sync.redact_text(link)
+    assert "s" * 43 not in out and sync.REDACTED in out and out.startswith(link.split("#")[0] + "#")
+
 
 def test_collab_lite_keeps_its_own_server_settings_and_laptop_profile(tmp_path, monkeypatch):
     from collab.server import config
 
-    monkeypatch.setattr(launcher, "lite_only", False)  # main_lite sets it; restored after the test
+    monkeypatch.setattr(launcher, "lite_only", False)
     for name in ("SETTINGS_FILE", "CONFIG_DIR", "DEFAULT_KEY_FILE"):
-        monkeypatch.setattr(config, name, getattr(config, name))  # restored after the test
+        monkeypatch.setattr(config, name, getattr(config, name))
     monkeypatch.setattr(config, "LITE_CONFIG_DIR", tmp_path / "config")
     monkeypatch.setattr(config, "LITE_DATA_DIR", tmp_path / "data")
     for name in ("COLLAB_SERVER_KEY", "COLLAB_SERVER_KEY_FILE", "COLLAB_PUBLIC_URL", "COLLAB_MODE",
@@ -230,12 +235,82 @@ def test_collab_lite_keeps_its_own_server_settings_and_laptop_profile(tmp_path, 
     launcher.main_lite()
     assert started == [["--host", "0.0.0.0", "--database", f"sqlite+aiosqlite:///{tmp_path / 'data' / 'collab.db'}"]]
     assert launcher.read_settings(tmp_path / "config" / "server.env") == {
-        "COLLAB_MODE": "lite", "COLLAB_PUBLIC_URL": "http://192.168.1.20:4000"}
+        "COLLAB_MODE": "lite", "COLLAB_PUBLIC_URL": "https://192.168.1.20:4000"}
     assert (tmp_path / "config" / "server.key").exists()
 
-    # On a laptop collab-lite uses its own profile: its own sign-in, keys and gateway.
     commands = []
     monkeypatch.setattr(launcher, "command", commands.append)
     monkeypatch.setattr("sys.argv", ["collab-lite", "status"])
     launcher.main_lite()
     assert commands == [["status"]] and os.environ["COLLAB_PROFILE"] == "lite"
+
+
+def test_lite_server_installs_as_a_service_that_restarts(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    from collab import service as services
+    from collab.server import config, tls
+
+    monkeypatch.setattr(launcher, "lite_only", False)
+    for name in ("SETTINGS_FILE", "CONFIG_DIR", "DEFAULT_KEY_FILE"):
+        monkeypatch.setattr(config, name, getattr(config, name))
+    monkeypatch.setattr(config, "LITE_CONFIG_DIR", tmp_path / "config")
+    monkeypatch.setattr(config, "LITE_DATA_DIR", tmp_path / "data")
+    for name in ("COLLAB_SERVER_KEY", "COLLAB_SERVER_KEY_FILE", "COLLAB_PUBLIC_URL", "COLLAB_MODE",
+                 "COLLAB_DATABASE_URL", "COLLAB_TLS_CERT", "COLLAB_TLS_KEY", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr(launcher, "ask", lambda prompt, default=None, required=True, secret=False:
+                        "https://collab.example.com:4000")
+    monkeypatch.setattr("collab.server.main", lambda args: pytest.fail("install must not run the server itself"))
+    commands, live = [], []
+    monkeypatch.setattr(services, "run", lambda *c, check=True: commands.append(c) or
+                        subprocess.CompletedProcess(c, 0, "no\n" if "show-user" in c else "", ""))
+    monkeypatch.setattr(services, "healthy", lambda host, port, https, wait=20: live.append((host, port, https, wait))
+                        or wait != 0)
+    tool = tmp_path / "bin" / "collab-lite"
+    tool.parent.mkdir()
+    tool.touch()
+    monkeypatch.setattr("sys.argv", [str(tool), "server", "install"])
+    launcher.main_lite()
+
+    unit = (tmp_path / "home" / ".config" / "systemd" / "user" / "collab-lite-server.service").read_text()
+    assert f"ExecStart={tool} server --database " in unit
+    assert "--host 0.0.0.0" in unit and "Restart=always" in unit and "WantedBy=default.target" in unit
+    assert ("systemctl", "--user", "enable", "collab-lite-server") in commands
+    assert ("systemctl", "--user", "restart", "collab-lite-server") in commands
+    assert any(c[:2] == ("loginctl", "enable-linger") for c in commands)
+    assert live == [("127.0.0.1", 4000, True, 0), ("127.0.0.1", 4000, True, 20)]
+    pin = tls.fingerprint((tmp_path / "config" / "tls-cert.pem").read_text())
+    assert f"https://collab.example.com:4000?pin={pin}" in capsys.readouterr().out
+
+    commands.clear()
+    monkeypatch.setattr("sys.argv", [str(tool), "server", "status"])
+    launcher.main_lite()
+    assert commands == [("systemctl", "--user", "is-active", "--quiet", "collab-lite-server")]
+    assert f"?pin={pin}" in capsys.readouterr().out
+
+    monkeypatch.setattr("sys.argv", [str(tool), "server", "uninstall"])
+    launcher.main_lite()
+    assert not (tmp_path / "home" / ".config" / "systemd" / "user" / "collab-lite-server.service").exists()
+    assert (tmp_path / "config" / "server.key").exists() and (tmp_path / "config" / "tls-cert.pem").exists()
+    monkeypatch.setattr("sys.argv", [str(tool), "server", "status"])
+    with pytest.raises(SystemExit, match="not installed as a service"):
+        launcher.main_lite()
+
+
+def test_joining_with_a_link_sets_up_a_laptop_without_collab(monkeypatch):
+    import local
+
+    link = "https://collab.example.com/k7qx2m" + "pa9wz3hfn4"
+    assert launcher.invite_server(link) == "https://collab.example.com"
+    monkeypatch.setattr(local, "server_url", lambda: None)
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    prepared = []
+    monkeypatch.setattr(launcher, "prepare", prepared.append)
+    monkeypatch.setattr(launcher, "command", lambda args: pytest.fail("join on a new laptop sets it up first"))
+    monkeypatch.setattr("sys.argv", ["collab-lite", "join", link])
+    launcher.main_lite()
+    assert prepared == [link]

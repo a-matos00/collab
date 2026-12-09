@@ -1,7 +1,3 @@
-"""The server's logs: one JSON object per line on standard output, for the server's own messages, uvicorn's and one
-per request (method, path without the query, status, duration, client address). Query strings are never logged:
-the sign-in callback carries Atlassian's one-time code in it."""
-
 import json
 import logging
 import sys
@@ -24,7 +20,6 @@ class JsonFormatter(logging.Formatter):
 
 
 def setup() -> None:
-    """Send every log record (the server's and uvicorn's) to standard output as JSON lines."""
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
     root = logging.getLogger()
@@ -33,12 +28,11 @@ def setup() -> None:
     for name in ("uvicorn", "uvicorn.error"):
         logging.getLogger(name).handlers[:] = []
         logging.getLogger(name).propagate = True
-    logging.getLogger("uvicorn.access").disabled = True  # requests are logged by log_requests
-    logging.getLogger("alembic.runtime.plugins").setLevel(logging.WARNING)  # one line per plugin on every start
+    logging.getLogger("uvicorn.access").disabled = True
+    logging.getLogger("alembic.runtime.plugins").setLevel(logging.WARNING)
 
 
 async def log_requests(request: Request, call_next):
-    """Log each request when its response starts (for an event stream: when it opens)."""
     start = time.perf_counter()
     status = 500
     try:

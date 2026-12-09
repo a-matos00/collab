@@ -1,11 +1,3 @@
-"""Alembic environment of the collab server. The server runs the migrations itself (db.migrate) on the connection it
-passes in; to make a new revision from the tables in db.py, run from collab/server:
-
-    alembic -c migrations/alembic.ini revision --autogenerate -m "what changed"
-
-with COLLAB_DATABASE_URL naming a database that is at the newest revision.
-"""
-
 import asyncio
 import os
 

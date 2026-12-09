@@ -1,12 +1,13 @@
-"""Lite mode: no Atlassian and no Jira. Laptops register their device keys with a name, every task is made in the UI
-as its own encrypted space, and people join a task only with its invite link. Uses the server, gateways and fakes of
-test_flow.py."""
-
+import http.server
+import json
+import re
+import ssl
+import threading
 import time
 
 import pytest
 import sqlalchemy as sa
-from test_flow import SERVER, Laptop, rows, run, server, server_client, stored_text, world  # noqa: F401 (world: the fixture)
+from test_flow import SERVER, Laptop, rows, run, server, server_client, stored_text, world
 
 import e2e
 import local
@@ -21,7 +22,6 @@ def lite_world(world, monkeypatch):
 
 
 async def laptop(name: str, tmp) -> Laptop:
-    """A laptop of a lite server, signed in with its owner's name."""
     x = Laptop(name.lower(), tmp)
     x.gw.lite = True
     r = await x.call("POST", "/local/register", {"name": name})
@@ -39,7 +39,6 @@ def test_tasks_are_created_and_joined_with_their_invite_links(lite_world):
         ben = await laptop("Ben", lite_world)
         cleo = await laptop("Cleo", lite_world)
 
-        # No Atlassian sign-in and no teams of several tasks.
         await ana.call("POST", "/local/login", expect=400)
         await ana.call("POST", "/local/teams", {"name": "Payments"}, expect=404)
         async with server_client() as s:
@@ -47,7 +46,6 @@ def test_tasks_are_created_and_joined_with_their_invite_links(lite_world):
             r = await s.post("/auth/start", json={"encPk": "x", "signPk": "y", "port": 4100})
             assert r.status_code == 404
 
-        # A task starts with its creator as its only member.
         task = await ana.call("POST", "/api/tasks", {"name": "Refund flow", "description": "Use idempotency keys"})
         t = await my_task(ana, task["id"])
         assert (t["name"], t["description"], t["createdBy"]) == ("Refund flow", "Use idempotency keys", "Ana")
@@ -56,9 +54,13 @@ def test_tasks_are_created_and_joined_with_their_invite_links(lite_world):
         assert state["lite"] and state["team"] is None
         assert not (await ben.call("GET", "/api/state"))["tasks"]
 
-        # The invite link is the only thing needed to join; it works once.
+        ana.gw.pin = "the-server-certificate-pin"
         inv = await ana.call("POST", "/local/invites", {"task": task["id"], "for": "Ben"})
+        assert inv["link"].startswith(f"collab-invite:{SERVER}/") and "?pin=the-server-certificate-pin#" in inv["link"]
         assert [i["email"] for i in (await ana.call("GET", "/local/team", params={"task": task["id"]}))["invites"]] == ["Ben"]
+        ben.gw.pin = "another-certificate-pin"
+        await ben.call("POST", "/local/join", {"link": inv["link"]}, expect=400)
+        ben.gw.pin = cleo.gw.pin = ana.gw.pin
         joined = await ben.call("POST", "/local/join", {"link": inv["link"]})
         assert joined["task"] == task["id"] and joined["name"] == "Refund flow"
         await cleo.call("POST", "/local/join", {"link": inv["link"]}, expect=404)
@@ -67,31 +69,28 @@ def test_tasks_are_created_and_joined_with_their_invite_links(lite_world):
         members = (await ben.call("GET", "/local/team", params={"task": task["id"]}))["members"]
         assert [m["name"] for m in members] == ["Ana", "Ben"]
 
-        # Encrypted chat between them; Cleo sees nothing of it.
         await ana.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "the webhook signs with HMAC-SHA256"})
         assert [e["text"] for e in (await my_task(ben, task["id"]))["chat"]["entries"]] == [
             "the webhook signs with HMAC-SHA256"]
         assert not (await cleo.call("GET", "/api/state"))["tasks"]
         await cleo.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "hi"}, expect=404)
 
-        # Each task has its own members: Ben's own task is not Ana's.
         other = await ben.call("POST", "/api/tasks", {"name": "Invoices"})
         assert {t["name"] for t in (await ben.call("GET", "/api/state"))["tasks"]} == {"Refund flow", "Invoices"}
         assert {t["name"] for t in (await ana.call("GET", "/api/state"))["tasks"]} == {"Refund flow"}
         assert other["team"] != task["team"]
 
-        # The server keeps none of it readable.
+        stored = await stored_text()
         for plain in ("Refund flow", "idempotency", "HMAC-SHA256", "Invoices", "Ana", "Ben"):
-            assert plain not in await stored_text(), plain
+            # Whole words only: a short name can turn up by chance inside base64 ciphertext.
+            assert not re.search(rf"(?<![A-Za-z0-9_-]){re.escape(plain)}(?![A-Za-z0-9_-])", stored), plain
         assert not await rows(sa.select(server.db.invites).where(server.db.invites.c.email_hash.is_not(None)))
 
-        # Removing Ben makes a new key for Ana's devices; Ben loses the task now.
         r = await ana.call("POST", "/local/remove", {"task": task["id"], "user": ben.gw.me["id"]})
         assert r["keyVersion"] == 2
         assert {t["name"] for t in (await ben.call("GET", "/api/state"))["tasks"]} == {"Invoices"}
 
-        # Leaving and deleting are per task.
-        await ana.call("POST", "/local/leave", {"task": task["id"]}, expect=409)  # its only member deletes it instead
+        await ana.call("POST", "/local/leave", {"task": task["id"]}, expect=409)
         await ana.call("POST", "/local/team/delete", {"task": task["id"]})
         assert not (await ana.call("GET", "/api/state"))["tasks"]
 
@@ -102,11 +101,10 @@ def test_registering_again_with_the_same_keys_is_the_same_account(lite_world):
     async def scenario():
         ana = await laptop("Ana", lite_world)
         uid, device = ana.gw.me["id"], ana.gw.device.id
-        ana.gw.signed_out()  # the session expired
+        ana.gw.signed_out()
         await ana.call("POST", "/local/register", {"name": "Ana"})
         assert (ana.gw.me["id"], ana.gw.device.id) == (uid, device)
 
-        # The keys must sign the request, recently, for this server.
         d = e2e.Device.new()
         body = {"encPk": d.enc_pk, "signPk": d.sign_pk, "at": time.time()}
         async with server_client() as s:
@@ -144,13 +142,12 @@ def test_first_prompt_offers_the_developers_tasks(lite_world):
         await ana.call("POST", "/api/tasks", {"name": "Invoices"})
         held = await prompt("s1", "add the refund endpoint")
         assert held["block"] and "Reply with its name: Refund flow, Invoices" in held["message"]
-        assert "Reply with its name" in (await prompt("s1", "1"))["message"]  # not a task's name: asked again
+        assert "Reply with its name" in (await prompt("s1", "1"))["message"]
         linked = await prompt("s1", "refund FLOW")
         assert "now linked to the task Refund flow" in linked["message"]
         assert not (await prompt("s1", "add the refund endpoint"))["block"]
         assert "s1" in (await my_task(ana, first["id"]))["agents"]
 
-        # The tools name a task by its name or id.
         r = await ana.call("POST", "/api/sessions/link", {"id": "s2", "task": "invoices"})
         assert r["key"] == "Invoices"
         await ana.call("POST", "/api/sessions/link", {"id": "s3", "task": "nothing"}, expect=404)
@@ -170,7 +167,7 @@ def test_lite_server_refuses_full_mode_requests(lite_world):
             tid, key = e2e.new_id(), e2e.new_key()
             stamp = e2e.stamp(key, e2e.stamp_payload(tid, ana.gw.me["id"], d.id, d.enc_pk, d.sign_pk, 1))
             team = {"id": tid, "name": "x", "stamp": stamp, "recovery": ana.gw.recovery(tid, 1, key)}
-            assert (await s.post("/api/teams", json=team, headers=headers)).status_code == 400  # no task
+            assert (await s.post("/api/teams", json=team, headers=headers)).status_code == 400
         task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
         async with server_client() as s:
             r = await s.post(f"/api/teams/{task['team']}/invites", headers=headers, json={
@@ -183,9 +180,137 @@ def test_lite_server_refuses_full_mode_requests(lite_world):
     run(scenario())
 
 
-def test_private_network_addresses_may_use_http():
-    for url in ("http://192.168.1.20:4000", "http://10.0.0.5:4000", "http://172.16.3.4", "http://collab.local:4000",
-                "http://localhost:4000", "https://collab.example.com"):
+def test_http_only_on_this_machine():
+    for url in ("http://localhost:4000", "http://127.0.0.1:4000", "https://collab.example.com",
+                "https://192.168.1.20:4000"):
         assert local.secure_url(url) and server.config.secure_url(url), url
-    for url in ("http://collab.example.com", "http://8.8.8.8:4000", "http://172.32.0.1"):
+    for url in ("http://192.168.1.20:4000", "http://10.0.0.5:4000", "http://collab.local:4000",
+                "http://collab.example.com", "http://8.8.8.8:4000"):
         assert not local.secure_url(url) and not server.config.secure_url(url), url
+
+
+@pytest.fixture
+def tls_server(tmp_path):
+    """A lite server's /api/info over its own self-signed certificate, as the server makes it."""
+    from collab.server import tls
+
+    cert, key, made = tls.ensure_certificate(tmp_path, "127.0.0.1")
+    assert made and oct(key.stat().st_mode & 0o777) == "0o600"
+    assert tls.ensure_certificate(tmp_path, "127.0.0.1")[2] is False
+
+    class Info(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"mode": "lite"}).encode()
+            self.send_response(200)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Info)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"https://127.0.0.1:{httpd.server_address[1]}", tls.fingerprint(cert.read_text())
+    httpd.shutdown()
+
+
+def test_laptops_pin_the_lite_servers_own_certificate(tls_server, tmp_path, monkeypatch):
+    url, pin = tls_server
+    assert local.split_pin(f"{url}?pin={pin}") == (url, pin) and local.split_pin(url) == (url, None)
+    with pytest.raises(local.GatewayError, match="cannot check"):
+        local.server_mode(url)
+    with pytest.raises(local.GatewayError, match="does not have the certificate"):
+        local.pinned_certificate(url, "A" * 43)
+    cert = local.pinned_certificate(url, pin)
+    assert local.server_mode(url, local.context_for(cert)) == "lite"
+
+    monkeypatch.setattr(local, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(local, "CERT_FILE", tmp_path / "server-cert.pem")
+    monkeypatch.setattr(local, "STATE", tmp_path)
+    local.set_server(url, "lite", pin, cert)
+    assert local.server_address() == f"{url}?pin={pin}" and local.server_mode(url, local.ssl_context()) == "lite"
+    assert oct(local.CERT_FILE.stat().st_mode & 0o777) == "0o600"
+    local.set_server("https://collab.example.com", "full")
+    assert local.ssl_context() is None and not local.CERT_FILE.exists()
+    assert local.server_address() == "https://collab.example.com"
+
+
+def test_short_invite_links_open_a_page_that_installs_and_joins(lite_world):
+    async def scenario():
+        ana, ben = await laptop("Ana", lite_world), await laptop("Ben", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow", "description": ""})
+        link = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
+        server_url, iid, secret = local.short_invite(link)
+        assert server_url == SERVER and link == f"{SERVER}/{iid}{secret}" and len(iid + secret) == 16
+        assert secret not in await stored_text()
+
+        async with server_client() as s:
+            page = await s.get(f"/{iid}{secret}", headers={"accept": "text/html"})
+            assert page.status_code == 200 and page.headers["referrer-policy"] == "no-referrer"
+            assert f"curl -fsSL {link} | sh" in page.text and "collab-lite" in page.text
+            piped = (await s.get(f"/{iid}{secret}", headers={"accept": "*/*"})).text
+            assert f'link="${{1:-{link}}}"' in piped and "command -v collab-lite" in piped
+            script = (await s.get("/install.sh")).text
+            assert "uv tool install --force --quiet git+https://github.com/a-matos00/collab" in script
+            assert 'exec collab-lite join "$link" </dev/tty' in script
+            assert (await s.get("/not-an-invite-code")).status_code == 404
+            assert (await s.get("/health")).status_code == 200
+
+        joined = await ben.call("POST", "/local/join", {"link": link})
+        assert joined["task"] == task["id"]
+        await ben.call("POST", "/local/join", {"link": link}, expect=404)
+
+    run(scenario())
+
+
+def test_short_invite_secrets_are_redacted_and_kept_from_agents():
+    import subprocess
+    import sys
+
+    import sync
+    from conftest import PLUGIN
+
+    link = "https://collab.example.com:4000/k7qx2m" + "pa9wz3hfn4"
+    assert sync.redact_text(f"join with {link} today") == f"join with {link[:-10]}{sync.REDACTED} today"
+    assert sync.redact_text("see https://github.com/anthropics") == "see https://github.com/anthropics"
+    r = subprocess.run([sys.executable, str(PLUGIN / "guard.py")], capture_output=True, text=True, check=True,
+                       input=json.dumps({"tool_input": {"command": f"curl {link}"}}))
+    assert "deny" in r.stdout
+    assert e2e.short_invite_key("k7qx2m", "pa9wz3hfn4") == e2e.short_invite_key("k7qx2m", "pa9wz3hfn4")
+    assert e2e.short_invite_key("k7qx2m", "pa9wz3hfn4") != e2e.short_invite_key("k7qx2n", "pa9wz3hfn4")
+
+
+def test_a_try_out_server_caps_how_many_people_a_team_has(lite_world, monkeypatch):
+    monkeypatch.setattr(server.config.CONFIG, "max_team_members", 2)
+
+    async def scenario():
+        ana, ben, cleo = [await laptop(n, lite_world) for n in ("Ana", "Ben", "Cleo")]
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        for_ben = await ana.call("POST", "/local/invites", {"task": task["id"], "for": "Ben"})
+        for_cleo = await ana.call("POST", "/local/invites", {"task": task["id"], "for": "Cleo"})
+        await ben.call("POST", "/local/join", {"link": for_ben["link"]})
+        await cleo.call("POST", "/local/join", {"link": for_cleo["link"]}, expect=403)
+        await ana.call("POST", "/local/invites", {"task": task["id"], "for": "Dan"}, expect=403)
+        assert (await my_task(ana, task["id"]))["members"] == [ana.gw.me["id"], ben.gw.me["id"]]
+
+    run(scenario())
+
+
+def test_a_try_out_server_deletes_teams_nobody_uses(lite_world, monkeypatch):
+    monkeypatch.setattr(server.config.CONFIG, "retention_days", 30)
+
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        await ana.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "started"})
+        assert await server.teams.delete_unused_teams(time.time() + 29 * 24 * 3600) == 0
+        assert (await ana.call("GET", "/api/state"))["tasks"]
+        assert await server.teams.delete_unused_teams(time.time() + 31 * 24 * 3600) == 1
+        assert not (await ana.call("GET", "/api/state"))["tasks"]
+
+    run(scenario())
+

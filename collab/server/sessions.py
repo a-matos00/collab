@@ -1,5 +1,3 @@
-"""Shared Claude Code conversations, the conversations open on each device, and their live context."""
-
 import time
 
 import sqlalchemy as sa
@@ -43,7 +41,6 @@ async def get_session(conn: AsyncConnection, sid: str) -> dict:
 
 
 async def own_session(conn: AsyncConnection, sid: str, c: Caller, lock: bool = False) -> dict:
-    """The caller's conversation; lock: for a change, which locks its team (and then reads the row again)."""
     s = await get_session(conn, sid)
     if s["owner"] != c.id:
         raise HTTPException(403, "this conversation belongs to someone else")
@@ -52,7 +49,6 @@ async def own_session(conn: AsyncConnection, sid: str, c: Caller, lock: bool = F
 
 
 async def put_session(conn: AsyncConnection, sid: str, tid: str, c: Caller, name: str, folder: str | None) -> dict:
-    """Share a conversation with the team (registering it), or rename it. The team must be locked."""
     check_id(sid, "session id")
     existing = await db.one(conn, sa.select(db.sessions).where(S.id == sid))
     if existing and (existing["owner"] != c.id or existing["team_id"] != tid):
@@ -70,14 +66,13 @@ async def put_session(conn: AsyncConnection, sid: str, tid: str, c: Caller, name
 class SessionIn(BaseModel):
     id: str
     team: str
-    name: str  # enc
-    folder: str | None = None  # enc
-    notice: str | None = None  # enc
+    name: str
+    folder: str | None = None
+    notice: str | None = None
 
 
 @router.post("/api/sessions")
 async def share_session(b: SessionIn, c: Caller = Depends(caller)):
-    """Share a Claude conversation with the team, or rename it."""
     async with db.transaction() as conn:
         await team_access(conn, b.team, c, lock=True)
         s = await put_session(conn, b.id, b.team, c, b.name, b.folder)
@@ -92,8 +87,6 @@ NO_CONTEXT = {"context_generation": None, "context_format": None, "context_end":
 
 
 async def stop_sharing(conn: AsyncConnection, tid: str, where) -> list[str]:
-    """Stop sharing the team's conversations matched by where: their context is deleted and they leave their tasks.
-    Their owners' syncs stop and remove the code mirrors from the git remotes. Returns their ids."""
     sids = list((await conn.execute(sa.select(S.id).where(S.team_id == tid, where))).scalars())
     if sids:
         await conn.execute(sa.delete(db.context_chunks).where(db.context_chunks.c.session_id.in_(sids)))
@@ -107,8 +100,6 @@ async def stop_sharing(conn: AsyncConnection, tid: str, where) -> list[str]:
 
 
 async def end_membership(conn: AsyncConnection, tid: str, users: set[str]) -> None:
-    """What members who left the team (or were removed) had in it: their conversations stop being shared (context
-    deleted), they leave its tasks, and their notifications and open invites are deleted. Their chat messages stay."""
     if not users:
         return
     await stop_sharing(conn, tid, S.owner.in_(users))
@@ -128,8 +119,6 @@ async def end_membership(conn: AsyncConnection, tid: str, users: set[str]) -> No
 
 @router.post("/api/sessions/{sid}/unshare")
 async def unshare_session(sid: str, c: Caller = Depends(caller)):
-    """Stop sharing a conversation: its context is deleted from the server and it leaves its tasks. The owner's sync
-    stops and removes the code mirror from the git remote."""
     async with db.transaction() as conn:
         s = await own_session(conn, sid, c, lock=True)
         await stop_sharing(conn, s["team_id"], S.id == sid)
@@ -153,12 +142,11 @@ async def pause_session(sid: str, b: PauseIn, c: Caller = Depends(caller)):
 
 
 class PresenceIn(BaseModel):
-    sessions: list[str]  # the conversations open on this device
+    sessions: list[str]
 
 
 @router.post("/api/presence")
 async def report_presence(b: PresenceIn, c: Caller = Depends(caller)):
-    """The conversations open on the caller's device: live while its gateway's event stream is connected."""
     async with db.transaction() as conn:
         rows = await db.all_(conn, sa.select(S.id, S.team_id).where(S.id.in_(b.sessions), S.owner == c.id))
         teams = await user_team_ids(conn, c.id)
@@ -170,11 +158,7 @@ async def report_presence(b: PresenceIn, c: Caller = Depends(caller)):
 
 
 def publishing_paused(s: dict) -> bool:
-    """Its owner paused it. (Whether all its tickets are done is only known to the gateways, which add that.)"""
     return bool(s["paused"])
-
-
-# ---------- live context ----------
 
 
 def context_info(s: dict) -> dict:
@@ -185,7 +169,6 @@ def context_info(s: dict) -> dict:
 
 @router.get("/api/sessions/{sid}/context/status")
 async def context_status(sid: str, c: Caller = Depends(caller)):
-    """For the owner's sync: whether the conversation is shared and how much of its transcript the server has."""
     async with db.transaction() as conn:
         s = await own_session(conn, sid, c)
         tasks = list((await conn.execute(sa.select(db.task_agents.c.task_id)
@@ -196,18 +179,16 @@ async def context_status(sid: str, c: Caller = Depends(caller)):
 
 class ContextIn(BaseModel):
     generation: int
-    offset: int  # byte offset in the owner's transcript where this chunk starts
-    end: int  # where it ends
-    data: str  # enc: the condensed conversation records between offset and end
-    size: int  # their plaintext size
+    offset: int
+    end: int
+    data: str
+    size: int
     format: int = 1
-    code: str | None = None  # enc {commit, ref, remote}: the code snapshot in the project's own git remote
+    code: str | None = None
 
 
 @router.post("/api/sessions/{sid}/context")
 async def append_context(sid: str, b: ContextIn, c: Caller = Depends(caller)):
-    """Append a chunk of the conversation and set the matching code snapshot. Idempotent by offset: a chunk the
-    server already has is accepted without change. A new generation replaces the conversation; it starts at 0."""
     ch = db.context_chunks.c
     async with db.transaction() as conn:
         s = await own_session(conn, sid, c, lock=True)
@@ -228,7 +209,7 @@ async def append_context(sid: str, b: ContextIn, c: Caller = Depends(caller)):
             raise HTTPException(409, f"the server has generation {info['generation']} up to offset {info['end']}")
         elif b.end <= info["end"] and b.offset < info["end"]:
             return {"duplicate": True, **info}
-        else:  # b.offset == end: append after what the server has
+        else:
             await conn.execute(sa.insert(db.context_chunks).values(n=info["chunks"], **chunk))
             chunks, size = info["chunks"] + 1, info["bytes"] + b.size
         await conn.execute(sa.update(db.sessions).where(S.id == sid).values(
@@ -241,7 +222,6 @@ async def append_context(sid: str, b: ContextIn, c: Caller = Depends(caller)):
 
 @router.get("/api/sessions/{sid}/context")
 async def get_context(sid: str, since: int = 0, c: Caller = Depends(caller)):
-    """A shared conversation's encrypted chunks from chunk `since` and its latest code snapshot."""
     ch = db.context_chunks.c
     async with db.transaction() as conn:
         s = await get_session(conn, sid)

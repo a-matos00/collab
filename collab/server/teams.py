@@ -1,12 +1,3 @@
-"""Teams, their devices and key versions, invites, admins, leaving and deleting a team, and a team's state for its
-members' gateways.
-
-Admins are a permission the server enforces: who may delete the team, remove members and their devices, and grant or
-revoke admin. (The encryption does not depend on it: every member can read the team's data.)
-
-Lite mode: a team is one task. It is created together with its task, its invites are not tied to an email (whoever
-uses the link first joins, once), and joining makes the new member a member of the task."""
-
 import json
 import time
 
@@ -43,7 +34,6 @@ async def team_devices(conn: AsyncConnection, tid: str) -> list[dict]:
 
 
 async def team_view(conn: AsyncConnection, team: dict) -> dict:
-    """What a member's gateway needs to check the team's devices and keys."""
     tid, now = team["id"], time.time()
     everyone = await db.all_(conn, sa.select(db.team_members).where(TM.team_id == tid)
                              .order_by(TM.joined_at, TM.user_id))
@@ -53,7 +43,6 @@ async def team_view(conn: AsyncConnection, team: dict) -> dict:
         "id": tid, "name": team["name"], "createdBy": team["created_by"], "createdAt": team["created_at"],
         "keyVersion": team["key_version"], "members": [m["user_id"] for m in everyone if m["member"]],
         "admins": [m["user_id"] for m in everyone if m["member"] and m["admin"]],
-        # profile: enc {name, email}, uploaded by the member's own gateway.
         "users": {m["user_id"]: {"id": m["user_id"], "profile": m["profile"]} for m in everyone},
         "devices": [device_view(d) for d in await team_devices(conn, tid)],
         "invites": [{"id": i["id"], "emailSeal": i["email_seal"], "by": i["by"], "createdAt": i["created_at"],
@@ -80,21 +69,21 @@ async def list_teams(c: Caller = Depends(caller)):
 
 class RecoveryIn(BaseModel):
     version: int
-    box: str  # the team key sealed to the device's own public key
-    signature: str  # by the device, over {team, device, version, box}
+    box: str
+    signature: str
 
 
 class TaskIn(BaseModel):
     id: str
-    details: str  # enc {name, description}
+    details: str
 
 
 class TeamIn(BaseModel):
     id: str
-    name: str  # enc
-    stamp: str  # of the creator's device with key version 1
+    name: str
+    stamp: str
     recovery: RecoveryIn
-    task: TaskIn | None = None  # lite mode: the team's task, required there
+    task: TaskIn | None = None
 
 
 def team_device(tid: str, c: Caller, stamp: str, version: int, invite: dict | None, recovery: RecoveryIn) -> dict:
@@ -135,7 +124,7 @@ async def create_team(b: TeamIn, c: Caller = Depends(caller)):
 
 
 class TeamNameIn(BaseModel):
-    name: str  # enc
+    name: str
 
 
 @router.post("/api/teams/{tid}")
@@ -150,7 +139,6 @@ async def rename_team(tid: str, b: TeamNameIn, c: Caller = Depends(caller)):
 
 @router.get("/api/teams/{tid}/keys")
 async def team_keys(tid: str, c: Caller = Depends(caller)):
-    """The packages of every key version after 1 and this device's own recovery copy."""
     async with db.transaction() as conn:
         team = await team_access(conn, tid, c)
         recovery = (await conn.execute(sa.select(TD.recovery).where(TD.team_id == tid,
@@ -171,21 +159,20 @@ async def put_recovery(tid: str, b: RecoveryIn, c: Caller = Depends(caller)):
 
 class InviteIn(BaseModel):
     id: str
-    email: str | None = None  # only hashed (keyed) and checked here, not stored; none in lite mode
-    emailSeal: str  # enc: the email, for the team's gateways (lite mode: the inviter's note of whom it is for)
-    locked: str  # the team key, locked with the invite's secret
+    email: str | None = None
+    emailSeal: str
+    locked: str
     keyVersion: int
-    signature: str  # by the inviting device, over {team, invite, emailSeal, keyVersion, by}
+    signature: str
 
 
 class ProfileIn(BaseModel):
-    profile: str  # enc {name, email}, signed by the member's device
-    label: str  # enc: this device's name
+    profile: str
+    label: str
 
 
 @router.post("/api/teams/{tid}/profile")
 async def set_profile(tid: str, b: ProfileIn, c: Caller = Depends(caller)):
-    """A member's own name and email and their device's label, encrypted with the team key."""
     async with db.transaction() as conn:
         await team_access(conn, tid, c, lock=True)
         await conn.execute(sa.update(db.team_members).where(TM.team_id == tid, TM.user_id == c.id)
@@ -214,6 +201,7 @@ async def create_invite(tid: str, b: InviteIn, c: Caller = Depends(caller)):
         team = await team_access(conn, tid, c, lock=True)
         if b.keyVersion != team["key_version"]:
             raise HTTPException(409, f"the team key is at version {team['key_version']}")
+        await check_room(conn, tid)
         created = await conn.execute(db.insert_ignore(
             db.invites, id=b.id, team_id=tid, email_hash=hashed, email_seal=b.emailSeal,
             by=c.device["id"], locked=b.locked, signature=b.signature, key_version=b.keyVersion, created_at=now,
@@ -234,16 +222,23 @@ async def cancel_invite(tid: str, iid: str, c: Caller = Depends(caller)):
     return {"cancelled": True}
 
 
+async def check_room(conn: AsyncConnection, tid: str) -> None:
+    """A server for trying collab out may cap how many people a team has (COLLAB_MAX_TEAM_MEMBERS)."""
+    if not CONFIG.max_team_members:
+        return
+    members = (await conn.execute(sa.select(sa.func.count()).select_from(db.team_members)
+                                  .where(TM.team_id == tid, TM.member))).scalar()
+    if members >= CONFIG.max_team_members:
+        raise HTTPException(403, f"this team is full: this server allows {CONFIG.max_team_members} people per team")
+
+
 async def open_invite(conn: AsyncConnection, iid: str, c: Caller) -> tuple[dict, dict]:
-    """An invite the caller may use, and its team (locked): for their email (any account in lite mode), not expired,
-    made with the current team key, and not fetched by another account. Expired invites are deleted by the server's
-    periodic cleanup."""
     gone = HTTPException(404, "this invite does not exist, was used, cancelled, or replaced after a key change")
     inv = await db.one(conn, sa.select(db.invites).where(I.id == iid))
     if not inv:
         raise gone
     team = await db.one(conn, sa.select(db.teams).where(db.teams.c.id == inv["team_id"]).with_for_update())
-    inv = await db.one(conn, sa.select(db.invites).where(I.id == iid))  # as it is now that the team is locked
+    inv = await db.one(conn, sa.select(db.invites).where(I.id == iid))
     if not inv:
         raise gone
     if inv["expires_at"] < time.time():
@@ -262,13 +257,11 @@ async def open_invite(conn: AsyncConnection, iid: str, c: Caller) -> tuple[dict,
 
 @router.get("/api/invites/{iid}")
 async def get_invite(iid: str, c: Caller = Depends(caller)):
-    """The locked team key of an invite. It stays until the join is confirmed, so a failed join can be retried."""
     limit(f"join:{c.id}")
     async with db.transaction() as conn:
         team, inv = await open_invite(conn, iid, c)
         if inv["fetched_by"] is None:
             await conn.execute(sa.update(db.invites).where(I.id == iid).values(fetched_by=c.id))
-        # The team's devices and key packages, for the invitee's gateway to check the inviter and the key history.
         return {"team": team["id"], "id": inv["id"], "emailSeal": inv["email_seal"], "by": inv["by"],
                 "locked": inv["locked"], "signature": inv["signature"], "keyVersion": inv["key_version"],
                 "expiresAt": inv["expires_at"], "teamView": await team_view(conn, team),
@@ -283,23 +276,24 @@ class ConfirmIn(BaseModel):
 
 @router.post("/api/invites/{iid}/confirm")
 async def confirm_invite(iid: str, b: ConfirmIn, c: Caller = Depends(caller)):
-    """The invitee's gateway has the team key, stored it and stamped its device: join, and delete the invite."""
     limit(f"join:{c.id}")
     async with db.transaction() as conn:
         team, inv = await open_invite(conn, iid, c)
         tid = team["id"]
+        member = await db.one(conn, sa.select(db.team_members).where(TM.team_id == tid, TM.user_id == c.id, TM.member))
+        if not member:
+            await check_room(conn, tid)
         if b.stampVersion != team["key_version"] or b.recovery.version != team["key_version"]:
             raise HTTPException(409, f"the team key is at version {team['key_version']}")
         invite = {"id": inv["id"], "by": inv["by"], "emailSeal": inv["email_seal"], "keyVersion": inv["key_version"],
                   "signature": inv["signature"]}
         await conn.execute(sa.insert(db.team_devices).values(**team_device(tid, c, b.stamp, b.stampVersion, invite,
                                                                            b.recovery)))
-        # A member who was removed before joins again at the end of the list.
         if not (await conn.execute(sa.update(db.team_members).where(TM.team_id == tid, TM.user_id == c.id, ~TM.member)
                                    .values(member=True, joined_at=time.time()))).rowcount:
             await conn.execute(db.insert_ignore(db.team_members, team_id=tid, user_id=c.id, member=True,
                                                 joined_at=time.time()))
-        if CONFIG.lite:  # the invite is to the team's task
+        if CONFIG.lite:
             tasks = await db.all_(conn, sa.select(db.tasks).where(db.tasks.c.team_id == tid))
             for t in tasks:
                 await conn.execute(db.insert_ignore(db.task_members, task_id=t["id"], user_id=c.id,
@@ -308,21 +302,17 @@ async def confirm_invite(iid: str, b: ConfirmIn, c: Caller = Depends(caller)):
                                    .values(rev=await next_rev(conn, tid), updated_at=time.time()))
         await conn.execute(sa.delete(db.invites).where(I.id == iid))
         view = await team_view(conn, team)
-    # Teammates' gateways notice the new device themselves when they check the team (no notification from here).
     await notify(tid)
     return view
 
 
 class RotateIn(BaseModel):
-    payload: dict  # {team, version, basedOn, by, removed, roster, wrapped, previous}, see the gateway
-    signature: str  # by the device that makes the new version
+    payload: dict
+    signature: str
 
 
 @router.post("/api/teams/{tid}/rotate")
 async def rotate(tid: str, b: RotateIn, c: Caller = Depends(caller)):
-    """A new team key version, made by a member's gateway when devices are removed: the removed devices (and members
-    left without a device) lose access now; open invites are deleted. Accepted only when it is based on the current
-    version and gives the new key to exactly every remaining device."""
     p = b.payload
     async with db.transaction() as conn:
         team = await team_access(conn, tid, c, lock=True)
@@ -343,8 +333,6 @@ async def rotate(tid: str, b: RotateIn, c: Caller = Depends(caller)):
             d = devices[did]
             if (r.get("user"), r.get("encPk"), r.get("signPk")) != (d["user_id"], d["enc_pk"], d["sign_pk"]):
                 raise HTTPException(409, "the team's devices changed; check the team again")
-        # An admin removes any device; others only their own devices and those of people who are no longer members
-        # (they left or deleted their account: a teammate's gateway makes the new key without them).
         members = {m["user_id"]: m for m in await db.all_(conn, sa.select(db.team_members).where(TM.team_id == tid))}
         if not members[c.id]["admin"] and any(
                 devices[d]["user_id"] != c.id and members.get(devices[d]["user_id"], {}).get("member")
@@ -375,11 +363,7 @@ async def rotate(tid: str, b: RotateIn, c: Caller = Depends(caller)):
     return view
 
 
-# ---------- admins, leaving, deleting ----------
-
-
 async def require_admin(conn: AsyncConnection, tid: str, c: Caller) -> dict:
-    """The team (locked), when the caller is one of its admins."""
     team = await team_access(conn, tid, c, lock=True)
     if not (await conn.execute(sa.select(TM.admin).where(TM.team_id == tid, TM.user_id == c.id))).scalar():
         raise HTTPException(403, f"only an admin of the {unit()} can do this")
@@ -393,7 +377,6 @@ class AdminIn(BaseModel):
 
 @router.post("/api/teams/{tid}/admins")
 async def set_admin(tid: str, b: AdminIn, c: Caller = Depends(caller)):
-    """An admin makes a member admin or takes the role away; the team always keeps at least one admin."""
     async with db.transaction() as conn:
         team = await require_admin(conn, tid, c)
         here = TM.team_id == tid, TM.user_id == b.user, TM.member
@@ -408,7 +391,6 @@ async def set_admin(tid: str, b: AdminIn, c: Caller = Depends(caller)):
 
 
 def unit() -> str:
-    """What members are in: a team, or in lite mode a task."""
     return "task" if CONFIG.lite else "team"
 
 
@@ -421,8 +403,6 @@ async def check_can_leave(conn: AsyncConnection, tid: str, user: str) -> None:
 
 
 async def leave(conn: AsyncConnection, tid: str, user: str) -> None:
-    """The user stops being a member now; their devices keep the team key until a teammate's gateway makes a new one
-    without them (it notices that they are no longer a member)."""
     await check_can_leave(conn, tid, user)
     await end_membership(conn, tid, {user})
 
@@ -437,26 +417,47 @@ async def leave_team(tid: str, c: Caller = Depends(caller)):
 
 
 async def delete_team_data(conn: AsyncConnection, tid: str) -> list[str]:
-    """Delete the team and everything in it; returns who were its members."""
     members = await team_member_ids(conn, tid)
     items = sa.union(sa.select(db.tasks.c.id).where(db.tasks.c.team_id == tid),
                      sa.select(db.sessions.c.id).where(db.sessions.c.team_id == tid))
     await conn.execute(sa.delete(db.seen).where(db.seen.c.item.in_(items)))
-    await conn.execute(sa.delete(db.teams).where(db.teams.c.id == tid))  # the rest is deleted with it
+    await conn.execute(sa.delete(db.teams).where(db.teams.c.id == tid))
     return members
 
 
 def tell_users(users: list[str]) -> None:
-    """Tell these users' gateways to load their teams again (after a team they were in was deleted)."""
     for q, (user, _device) in list(clients.items()):
         if user in users:
             q.put_nowait("update:")
 
 
+async def unused_teams(conn: AsyncConnection, before: float) -> list[str]:
+    """Teams with nothing new since `before`: no task, chat message, shared context or member after it."""
+    activity = sa.union_all(
+        sa.select(db.teams.c.id.label("team"), db.teams.c.created_at.label("at")),
+        sa.select(TM.team_id, TM.joined_at),
+        sa.select(db.tasks.c.team_id, db.tasks.c.updated_at),
+        sa.select(db.tasks.c.team_id, db.chat_entries.c.at).join(db.tasks, db.tasks.c.id == db.chat_entries.c.task_id),
+        sa.select(db.sessions.c.team_id, sa.func.coalesce(db.sessions.c.context_updated_at,
+                                                          db.sessions.c.registered_at)),
+    ).subquery()
+    last = sa.select(activity.c.team).group_by(activity.c.team).having(sa.func.max(activity.c.at) < before)
+    return list((await conn.execute(last)).scalars())
+
+
+async def delete_unused_teams(now: float) -> int:
+    """On a try-it-out server (COLLAB_RETENTION_DAYS), delete the teams nobody has used for that many days."""
+    if not CONFIG.retention_days:
+        return 0
+    async with db.transaction() as conn:
+        old = await unused_teams(conn, now - CONFIG.retention_days * 24 * 3600)
+        members = [m for tid in old for m in await delete_team_data(conn, tid)]
+    tell_users(members)
+    return len(old)
+
+
 @router.delete("/api/teams/{tid}")
 async def delete_team(tid: str, c: Caller = Depends(caller)):
-    """An admin deletes the team: its tasks, chats, conversations, context, keys and invites. Code snapshots stay in
-    the projects' own git remotes."""
     async with db.transaction() as conn:
         await require_admin(conn, tid, c)
         members = await delete_team_data(conn, tid)
@@ -466,9 +467,6 @@ async def delete_team(tid: str, c: Caller = Depends(caller)):
 
 @router.post("/api/me/delete")
 async def delete_account(c: Caller = Depends(caller)):
-    """Delete the caller's account: they leave every team (teams where they are the only member are deleted), their
-    conversations and context, names and emails, devices and sign-ins are deleted. Their chat messages stay. Refused
-    while they are the only admin of a team with other members."""
     async with db.transaction() as conn:
         teams = list((await conn.execute(sa.select(TM.team_id).where(TM.user_id == c.id, TM.member)
                                          .order_by(TM.team_id))).scalars())
@@ -504,15 +502,8 @@ async def delete_account(c: Caller = Depends(caller)):
     return {"deleted": True}
 
 
-# ---------- team state ----------
-
-
 @router.get("/api/teams/{tid}/state")
 async def team_state(tid: str, since: int = 0, c: Caller = Depends(caller)):
-    """The team's state for a member's gateway. since: the count of changes (rev) the gateway already has; then only
-    the tasks, chat entries and notifications changed after it are sent (all of them when since is 0, or ahead of the
-    server's count, e.g. after the database was restored from a backup). The team, its conversations and the Jira
-    connection are always sent whole."""
     n = db.notifications.c
     async with db.transaction() as conn:
         team = await team_access(conn, tid, c)
@@ -524,7 +515,7 @@ async def team_state(tid: str, since: int = 0, c: Caller = Depends(caller)):
                 "since": since, "tasks": await team_tasks(conn, tid, since),
                 "sessions": await team_sessions(conn, tid),
                 "notifications": [notification_view(x) for x in notes],
-                "jira": team["jira"]}  # enc {site, jql}
+                "jira": team["jira"]}
 
 
 class TeamIdIn(BaseModel):
@@ -533,7 +524,6 @@ class TeamIdIn(BaseModel):
 
 @router.post("/api/notifications/read")
 async def read_notifications(b: TeamIdIn, c: Caller = Depends(caller)):
-    """Marks the user's notifications in the team read, except messages in task chats: they are read in the chat."""
     n = db.notifications.c
     async with db.transaction() as conn:
         await team_access(conn, b.team, c, lock=True)
@@ -550,7 +540,6 @@ class SeenIn(BaseModel):
 
 @router.post("/api/seen")
 async def mark_seen(b: SeenIn, c: Caller = Depends(caller)):
-    """The user has looked at these tasks or teammates' shared conversations; they are no longer marked new."""
     async with db.transaction() as conn:
         for item in dict.fromkeys(b.ids):
             check_id(item, "id")

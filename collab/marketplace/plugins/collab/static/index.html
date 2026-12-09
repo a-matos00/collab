@@ -9,8 +9,7 @@
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
 <style>
-  /* Graphite ramp, one accent (amber), green and red only for live/done and errors. Sizes 12/13/14/16/20,
-     weights 400/500, radius 8 (controls) / 12 (cards) / 16 (dialogs), 4px spacing grid. */
+
   :root {
     --sunken: #0f0f10;
     --bg: #141415;
@@ -26,7 +25,7 @@
     --accent-line: rgba(227, 168, 87, .45);
     --ok: #4cc38a;
     --danger: #e5484d;
-    /* the four voices of a chat */
+
     --me: #8fa8d8;
     --them: #8fbf9f;
     --my-agent: #d9a866;
@@ -51,7 +50,6 @@
   svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   :focus-visible { outline: 2px solid rgba(237, 237, 237, .5); outline-offset: 2px; }
 
-  /* ---------- header ---------- */
   header { display: flex; align-items: center; gap: 24px; height: 48px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--sunken); }
   .brand { font-weight: 500; font-size: 16px; }
   #nav { display: flex; gap: 4px; }
@@ -70,7 +68,6 @@
   .bell-btn:hover, #bell.open .bell-btn { color: var(--text); background: var(--raised); }
   .bell-count { position: absolute; top: 0; right: -4px; margin-left: 0; }
 
-  /* ---------- menus ---------- */
   .menu { position: relative; }
   .menu-list {
     display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; min-width: 100%;
@@ -87,14 +84,12 @@
   .notif .when { display: block; font: 12px/16px var(--mono); color: var(--faint); margin-top: 4px; }
   .notif-empty { padding: 8px 12px; color: var(--faint); }
 
-  /* pickers: our replacement for native selects */
   .picker > .menu-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px 0 12px; background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); cursor: pointer; text-align: left; }
   .picker > .menu-btn:hover { border-color: rgba(237, 237, 237, .24); }
   .picker > .menu-btn span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .picker > .menu-btn .icon { color: var(--faint); }
   .picker .menu-list { max-height: 240px; overflow-y: auto; }
 
-  /* ---------- controls ---------- */
   textarea, input { background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 12px; }
   input { height: 32px; min-width: 0; }
   textarea { width: 100%; resize: vertical; min-height: 40px; }
@@ -114,7 +109,6 @@
   .keys { display: inline-flex; gap: 2px; margin-left: 4px; }
   kbd { display: inline-block; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px; border: 1px solid currentColor; font: 11px/14px var(--mono); text-align: center; opacity: .6; }
 
-  /* ---------- shared ---------- */
   .view { min-height: 0; }
   .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
   .dot.live { background: var(--ok); }
@@ -128,7 +122,6 @@
   .c-me { color: var(--me); } .c-them { color: var(--them); }
   .c-my-agent { color: var(--my-agent); } .c-their-agent { color: var(--their-agent); }
 
-  /* ---------- chats view ---------- */
   #chatsView { display: grid; grid-template-columns: 280px 1fr 280px; }
   body:not(.v-chats) #chatsView, body:not(.v-tasks) #tasksView, body:not(.v-agents) #agentsView { display: none; }
   #list { border-right: 1px solid var(--line); background: var(--sunken); padding: 8px; }
@@ -222,7 +215,6 @@
   .file .icon { color: var(--faint); }
   .add-file { margin: 8px 16px; display: inline-block; }
 
-  /* ---------- tasks view ---------- */
   #tasksView { display: grid; grid-template-columns: 280px 1fr; }
   #cards { border-right: 1px solid var(--line); background: var(--sunken); overflow-y: auto; padding: 8px; }
   @media (max-width: 1000px) {
@@ -260,7 +252,6 @@
   .comment .who { font-size: 12px; line-height: 16px; color: var(--faint); margin-bottom: 2px; }
   .comment-form { margin-top: 8px; }
 
-  /* ---------- context view ---------- */
   #ctxDialog { width: min(960px, calc(100vw - 32px)); }
   #ctx { display: grid; grid-template-rows: auto 1fr; height: min(720px, calc(100vh - 160px)); overflow: hidden; }
   .ctx-head { padding: 0 0 16px; border-bottom: 1px solid var(--line); }
@@ -278,7 +269,6 @@
   .ctx-empty { color: var(--faint); padding: 32px; }
   #ctxLog .mono { font-family: var(--mono); font-size: 13px; }
 
-  /* ---------- agents view ---------- */
   #agentsView { padding: 32px; overflow-y: auto; }
   #agentList { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
   .agent-card {
@@ -292,7 +282,6 @@
   .agent-card .btn { align-self: flex-start; margin-top: auto; }
   .agent-empty { color: var(--faint); }
 
-  /* ---------- dialogs ---------- */
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 16px; padding: 24px; width: min(480px, calc(100vw - 32px)); overflow: visible; }
   dialog[open] { animation: menu-in 220ms var(--ease); }
   dialog::backdrop { background: rgba(0, 0, 0, .6); }
@@ -336,7 +325,6 @@
 
 <div id="warnings" class="warnings" hidden></div>
 
-<!-- chats -->
 <div id="chatsView" class="view">
   <div id="list" class="col"></div>
   <div id="view">
@@ -366,18 +354,15 @@
   </aside>
 </div>
 
-<!-- tasks -->
 <div id="tasksView" class="view">
   <div id="cards"></div>
   <div id="task"></div>
 </div>
 
-<!-- agents -->
 <div id="agentsView" class="view">
   <div id="agentList"></div>
 </div>
 
-<!-- an agent's published context, opened from its card in agents -->
 <dialog id="ctxDialog">
   <div id="ctx"></div>
   <div class="dialog-buttons"><button class="btn" type="button" id="ctxClose">Close</button></div>
@@ -385,8 +370,6 @@
 
 <input type="file" id="fileInput" multiple hidden>
 
-<!-- the team's Jira site and the tickets that become tasks; each member's gateway polls them with their own Jira
-     API token, kept in this laptop's keychain and never sent to the collab server -->
 <dialog id="jiraDialog">
   <form method="dialog" id="jiraForm">
     <div class="dialog-title">Jira</div>
@@ -404,13 +387,11 @@
   </form>
 </dialog>
 
-<!-- the team: members, their devices with key fingerprints, invites, removal; other teams; joining -->
 <dialog id="teamDialog">
   <div id="teamBody"></div>
   <div class="dialog-buttons"><button class="btn" type="button" id="teamClose">Close</button></div>
 </dialog>
 
-<!-- lite mode: a new task, with this developer as its only member until they invite others -->
 <dialog id="newTaskDialog">
   <form method="dialog" id="newTaskForm">
     <div class="dialog-title">New task</div>
@@ -426,12 +407,11 @@
   </form>
 </dialog>
 
-<!-- lite mode: join a task with its invite link -->
 <dialog id="joinDialog">
   <form method="dialog" id="joinTaskForm">
     <div class="dialog-title">Join a task</div>
     <div class="dialog-sub">Paste the invite link a member of the task sent you. It works once.</div>
-    <input id="joinTaskLink" placeholder="collab-invite:…" required autocomplete="off">
+    <input id="joinTaskLink" placeholder="Invite link" required autocomplete="off">
     <div class="dialog-buttons">
       <button class="btn" type="button" data-close-dialog>Cancel</button>
       <button class="btn primary" type="submit" value="join">Join</button>
@@ -452,7 +432,7 @@
 
 <script>
 const params = new URLSearchParams(location.search);
-// The signed-in developer's account id, from the gateway's state (Atlassian sign-in).
+
 let me = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -461,7 +441,7 @@ const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: 'short', d
 const md = (s) => (window.marked && window.DOMPurify)
   ? DOMPurify.sanitize(marked.parse(String(s ?? '')))
   : `<div class="line-text">${esc(s)}</div>`;
-// Line icons (lucide), 16px, stroke 1.5, in the color of their text.
+
 const ICONS = {
   chevron: '<path d="m6 9 6 6 6-6"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -470,7 +450,7 @@ const ICONS = {
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24">${ICONS[name]}</svg>`;
 const keys = (...k) => `<span class="keys">${k.map((x) => `<kbd>${x}</kbd>`).join('')}</span>`;
-// Picker: our replacement for a native select. Its value is in data-value; choosing an option fires "pick".
+
 const picker = (id, options, value) => `<div class="menu picker" id="${id}" data-value="${esc(value)}">
     <button type="button" class="menu-btn"><span>${esc(options.find(([v]) => v === value)?.[1] ?? '')}</span>${icon('chevron')}</button>
     <div class="menu-list">${options.map(([v, l]) => `<button type="button" data-pick="${esc(v)}"${v === value ? ' class="current"' : ''}>${esc(l)}</button>`).join('')}</div>
@@ -484,7 +464,7 @@ document.addEventListener('click', (e) => {
   p.querySelectorAll('[data-pick]').forEach((o) => o.classList.toggle('current', o === option));
   p.dispatchEvent(new CustomEvent('pick', { bubbles: true }));
 });
-// Confirmation in our own dialog; resolves true when confirmed.
+
 function confirmAction(title, text, ok) {
   $('confirmTitle').textContent = title;
   $('confirmText').textContent = text;
@@ -497,11 +477,11 @@ function confirmAction(title, text, ok) {
 const dot = (live) => `<span class="dot${live ? ' live' : ''}" title="${live ? 'open on its owner\'s machine' : 'closed'}"></span>`;
 
 let state = null;
-let lite = false; // lite mode: no Jira; each task has its own members, invites and key
+let lite = false;
 let view = 'chats';
-let selected = null; // task whose chat is open
-let openTask = null; // task id shown in the tasks view
-const typed = {}; // text typed into the message box, per chat
+let selected = null;
+let openTask = null;
+const typed = {};
 
 async function post(route, body) {
   const r = await fetch(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -510,12 +490,10 @@ async function post(route, body) {
   return r.ok ? data : null;
 }
 
-// ---------- model ----------
-
 const agent = (id) => state.sessions[id];
 const agentName = (id) => agent(id)?.name ?? 'removed agent';
 const task = (id) => state.tasks.find((t) => t.id === id);
-// Archived tasks (their tickets were deleted in Jira or left the team's query) are hidden unless shown.
+
 let showArchived = false;
 const visible = (t) => showArchived || !t.archived;
 const myChats = () => state.tasks.filter((t) => t.members.includes(me) && visible(t));
@@ -527,11 +505,9 @@ const unreadIn = (t) => t.chat.unread;
 const lastAt = (t) => t.chat.entries.at(-1)?.at ?? t.createdAt;
 const paused = (t) => t.jira?.done || t.archived;
 const jiraKey = (t) => (t.jira ? `<span class="jira-key"><a href="${esc(t.jira.url)}" target="_blank">${esc(t.jira.key)}</a> · ${esc(t.jira.status ?? '')}${t.archived ? ' · archived' : ''}${paused(t) ? ' · publishing paused' : ''}</span>` : '');
-// Names in chats: me blue, other developers green, my AI orange, theirs red.
+
 const nameClass = (e) => (e.by === me ? (e.ai ? 'c-my-agent' : 'c-me') : (e.ai ? 'c-their-agent' : 'c-them'));
 const entryName = (e) => (e.ai ? (e.by === me ? 'Your AI' : `${uname(e.by)}'s AI`) : (e.by === me ? 'You' : uname(e.by)));
-
-// ---------- chats view: one chat per task, for all its members ----------
 
 function renderList() {
   const chats = myChats().sort((a, b) => lastAt(b) - lastAt(a));
@@ -551,10 +527,7 @@ function line(t, name, body, { cls = '', sub = '', system = false } = {}) {
     </div>`;
 }
 
-// The state has a chat's latest page (t.chat.entries, starting at position t.chat.offset of t.chat.total). Older
-// pages loaded with "Show earlier messages" are kept here with the positions they start at, and joined with the
-// latest page as long as the two meet (more new messages than a page between two loads start the chat over).
-const earlier = {}; // task id -> { offset, entries }
+const earlier = {};
 function chatEntries(t) {
   const e = earlier[t.id], { offset, entries } = t.chat;
   if (!e || e.offset + e.entries.length < offset) { delete earlier[t.id]; return { offset, entries }; }
@@ -570,16 +543,13 @@ async function showEarlier(id) {
   earlier[id] = { offset: page.offset, entries: page.entries.concat(shown.entries) };
   const chat = $('chat'), fromBottom = chat.scrollHeight - chat.scrollTop;
   render();
-  chat.scrollTop = chat.scrollHeight - fromBottom; // keep the messages in view where they were
+  chat.scrollTop = chat.scrollHeight - fromBottom;
 }
 $('chat').addEventListener('click', (e) => {
   const id = e.target.closest('[data-earlier]')?.dataset.earlier;
   if (id) showEarlier(id);
 });
 
-// The unread line sits before the first message from someone else that was unread when the chat was opened.
-// It stays there after the chat is read, until the chat is left or newer messages arrive after reading.
-// Positions count from the chat's first message.
 let divider = { chat: null, at: 0, count: 0, consumed: false };
 const fromOthers = (e) => e.by !== me || e.ai;
 function updateDivider(t) {
@@ -608,13 +578,12 @@ function renderChat(t) {
   return entries.length ? html : '<div class="ctx-empty">No messages yet. Ask AI to have a fresh Claude on your machine answer from the context of all agents in this task.</div>';
 }
 
-// Send writes to the task's members; Ask AI asks your own AI. Enter repeats the last choice.
 let lastTarget = 'send';
 
 function renderBar(t) {
   const bar = $('bar');
   const key = t ? t.id : '';
-  if (bar.dataset.for === key) return; // keep typed text and focus
+  if (bar.dataset.for === key) return;
   bar.dataset.for = key;
   if (!t) { bar.innerHTML = ''; return; }
   bar.innerHTML = `
@@ -628,7 +597,7 @@ function renderBar(t) {
   input.oninput = () => (typed[t.id] = input.value);
   input.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); bar.querySelector(`[data-target="${lastTarget}"]`).click(); }
-    // Alt+J asks AI, Alt+K sends (unassigned in Firefox and Chrome).
+
     const shortcut = e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && { KeyJ: 'ask', KeyK: 'send' }[e.code];
     if (shortcut) { e.preventDefault(); bar.querySelector(`[data-target="${shortcut}"]`).click(); }
   };
@@ -644,7 +613,7 @@ function renderChatView() {
   renderBar(t);
 
   $('sideBlock').hidden = !t;
-  // Lite mode has no Jira: no attachments or comments, only the task's agents.
+
   document.querySelectorAll('#sideTabs [data-tab="files"], #sideTabs [data-tab="comments"]').forEach((b) => (b.hidden = lite));
   if (lite) $('sideBlock').dataset.tab = 'agents';
   if (t) {
@@ -652,7 +621,7 @@ function renderChatView() {
     $('chatComments').innerHTML = t.jira ? (commentRows(t) || '<div class="side-agent faint">No comments yet.</div>') : '';
     $('chatComment').placeholder = t.jira ? `Comment on ${t.jira.key} in Jira` : '';
     $('chatCommentForm').hidden = !t.jira;
-    // The task's agents: whose they are, whether open, whether publishing. Not while a picker in it is open.
+
     if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = t.agents.map((id) => {
       const a = agent(id);
       const stateText = !a?.shared ? 'not shared' : a.paused || paused(t) ? 'publishing paused' : 'publishing';
@@ -662,24 +631,20 @@ function renderChatView() {
   }
 }
 
-// Conversations join a task only by being linked to its ticket in Claude Code.
 function addAgentRow(t) {
   if (!t.members.includes(me) || t.agents.length) return '';
   return `<div class="side-agent faint">No agents yet. In Claude Code started with collab, link a conversation to ${lite ? 'this task' : t.jira?.key ? esc(t.jira.key) : "this task's ticket"}.</div>`;
 }
 
-// The Jira ticket's comments, oldest first.
 const commentRows = (t) => t.comments.map((c) => `<div class="comment"><div class="who">${esc(c.author)} · ${day(c.createdAt)} ${time(c.createdAt)}</div><div class="prose">${esc(c.text)}</div></div>`).join('');
 
-// Comment on a task's Jira ticket; true when it was posted.
 async function addComment(taskId, text) {
   if (!(await post(`/api/tasks/${taskId}/comments`, { text }))) return false;
   await refresh();
   return true;
 }
 
-// Task files (the Jira ticket's attachments, opened from Jira) as a tree: a name with slashes (from a folder upload) is a path of folders. Folders start closed.
-const openFolders = new Set(); // "taskId/folder/path"
+const openFolders = new Set();
 function fileRows(t, base = 16) {
   const root = { folders: {}, files: [] };
   for (const f of Object.values(t?.files ?? {})) {
@@ -709,7 +674,7 @@ document.addEventListener('click', (e) => {
 });
 
 function selectChat(id) {
-  if (id !== selected) $('chatComment').value = ''; // a comment draft belongs to its chat
+  if (id !== selected) $('chatComment').value = '';
   selected = id;
   setView('chats');
   $('chat').scrollTop = $('chat').scrollHeight;
@@ -717,7 +682,6 @@ function selectChat(id) {
   $('input')?.focus();
 }
 
-// The chat is read once the developer interacts with it: scrolling, clicking or typing (not the page's own scrolling).
 let readPending = null;
 async function markChatRead() {
   const t = view === 'chats' && selectedChat();
@@ -731,8 +695,6 @@ async function markChatRead() {
   readPending = null;
 }
 for (const type of ['wheel', 'touchstart', 'mousedown', 'keydown']) $('view').addEventListener(type, markChatRead, { passive: true });
-
-// ---------- tasks view ----------
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -748,10 +710,10 @@ function renderTasks() {
         <div class="card-sub">${plural(t.members.length, 'member')} · ${plural(t.agents.length, 'agent')} · ${plural(t.chat.total, 'message')}</div>
       </button>`;
   }).join('');
-  // Re-rendering would take the cursor out of a field being typed in.
+
   const active = document.activeElement;
   if ($('task').contains(active) && ['INPUT', 'TEXTAREA'].includes(active.tagName)) return;
-  if ($('task').querySelector('.menu.open')) return; // a picker is open
+  if ($('task').querySelector('.menu.open')) return;
   renderTask();
 }
 
@@ -761,11 +723,10 @@ function renderTask() {
   const member = t.members.includes(me);
   const myShared = Object.values(state.sessions).filter((s) => s.owner === me && s.shared);
   const myAssigned = t.agents.filter((id) => agent(id)?.owner === me);
-  // The ticket's description, from Jira.
+
   const description = t.description
     ? `<div class="section"><div class="section-head">Description</div><div class="prose">${esc(t.description)}</div></div>` : '';
 
-  // Agents assigned to the task, by member.
   let agents = '';
   for (const user of t.members) {
     const theirs = t.agents.filter((id) => agent(id)?.owner === user);
@@ -811,7 +772,7 @@ function renderTask() {
     $('commentText').oninput = () => (commentDraft = $('commentText').value);
   }
 }
-let commentDraft = ''; // the comment being written in the open task, kept across re-renders
+let commentDraft = '';
 function openTaskView(id) {
   openTask = id;
   commentDraft = '';
@@ -819,9 +780,6 @@ function openTaskView(id) {
   renderTasks();
 }
 
-// ---------- agents view ----------
-
-// Only this developer's conversations linked to a ticket, shared or not; others on this laptop are never listed.
 function renderAgents() {
   const updated = (s) => s.context?.updatedAt ?? s.registeredAt;
   const mine = Object.values(state.sessions).filter((s) => s.owner === me).sort((a, b) => updated(b) - updated(a));
@@ -836,10 +794,6 @@ function renderAgents() {
   }).join('') || `<div class="agent-empty">No linked conversations. In Claude Code started with collab, link a conversation to a ${lite ? 'task' : 'Jira ticket'}.</div>`;
 }
 
-// ---------- context view ----------
-
-// The agent whose context is shown in the context dialog, and its conversation as loaded so far (the server stores
-// it append-only per generation, so later updates load only the new bytes).
 let ctxOpen = null;
 let ctxLoaded = { id: null, generation: null, chunks: 0, lastEnd: 0, data: '', info: null };
 
@@ -853,7 +807,6 @@ function openContext(id) {
   loadContext();
 }
 
-// One condensed record (the developer's prompt, the agent's answer, an edited file, an error, a summary) as a line.
 function ctxLines(r, agentLabel) {
   const t = r.t ? Date.parse(r.t) / 1000 : null;
   if (r.role === 'developer') return line(t, 'You', `<div class="line-text">${esc(r.text)}</div>`, { cls: 'c-me' });
@@ -886,7 +839,6 @@ async function loadContext() {
   renderContext();
 }
 
-// Rendered only when something shown changed, so opened tool details stay open across other updates.
 let ctxRendered = '';
 function renderContext() {
   const s = ctxOpen && state.sessions[ctxOpen];
@@ -906,7 +858,7 @@ function renderContext() {
   ];
   if (c) {
     facts.push(['Transcript', kb(c.bytes)]);
-    facts.push(['Code', c.commit ? `<span class="mono">${esc(c.commit)}</span> at <span class="mono">${esc(c.ref)}</span> on <span class="mono">${esc(c.remote ?? '')}</span>` : 'no code mirror (the project has no origin remote)']);
+    facts.push(['Code', c.commit ? `<span class="mono">${esc(c.commit)}</span> at <span class="mono">${esc(c.ref)}</span> on <span class="mono">${esc(c.remote ?? '')}</span>` : 'no pushed branch (the branch has no upstream on origin)']);
   }
   const log = $('ctxLog');
   const atBottom = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -922,8 +874,6 @@ function renderContext() {
   next.scrollTop = atBottom ? next.scrollHeight : scrollTop;
 }
 
-// ---------- rendering ----------
-
 function renderNav() {
   const newTasks = state.tasks.filter((t) => !seen(t.id) && !t.members.includes(me)).length;
   const chatNotifs = state.notifications.filter((n) => n.kind === 'message' && !n.read).length;
@@ -935,8 +885,6 @@ function renderNav() {
   });
 }
 
-// Notifications: the bell has those not about a chat (chat notifications are counted on "chats" and read by
-// reading the chat). Opening the list marks them read; the ones that were unread stay highlighted while it is open.
 let shownUnread = new Set();
 function renderNotifications() {
   const list = state.notifications.filter((n) => n.kind !== 'message');
@@ -949,7 +897,7 @@ function renderNotifications() {
     || '<div class="notif-empty">No notifications</div>';
 }
 $('bell').querySelector('.bell-btn').addEventListener('click', () => {
-  if (!state || $('bell').classList.contains('open')) return; // runs before the menu opens
+  if (!state || $('bell').classList.contains('open')) return;
   shownUnread = new Set(state.notifications.filter((n) => n.kind !== 'message' && !n.read).map((n) => n.id));
   renderNotifications();
   if (shownUnread.size) post('/api/notifications/read', {});
@@ -977,8 +925,6 @@ function setView(v) {
   if (state) render();
 }
 
-// Updates come from live events and from the page's own actions; only the newest response is rendered. A refresh
-// overtaken by a newer one resolves when that one does, so callers always continue with the state loaded.
 let refreshSeq = 0;
 let latestRefresh = null;
 function refresh() {
@@ -1008,8 +954,6 @@ function refresh() {
   })();
   return latestRefresh;
 }
-
-// ---------- actions: chats ----------
 
 $('nav').onclick = (e) => {
   const v = e.target.closest('a')?.dataset.view;
@@ -1041,10 +985,7 @@ $('bar').onclick = async (e) => {
   if (ok) { delete typed[selected]; $('bar').dataset.for = ''; await refresh(); } else button.disabled = false;
 };
 
-
-// ---------- actions: files ----------
-
-let fileTask = null; // task the chosen file goes to
+let fileTask = null;
 document.addEventListener('click', (e) => {
   const trigger = e.target.closest?.('[data-add-file]');
   if (!trigger) return;
@@ -1054,7 +995,7 @@ document.addEventListener('click', (e) => {
   $('fileInput').webkitdirectory = trigger.dataset.kind === 'folder';
   $('fileInput').click();
 });
-// A folder's files keep their path inside the folder as their name.
+
 $('fileInput').onchange = async () => {
   const files = [...$('fileInput').files];
   $('fileInput').value = '';
@@ -1073,12 +1014,10 @@ $('fileInput').onchange = async () => {
   await refresh();
 };
 
-// ---------- actions: tasks ----------
-
 $('chatComment').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('chatCommentForm').requestSubmit(); }
 };
-let commenting = false; // a chat comment is being posted
+let commenting = false;
 $('chatCommentForm').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('chatComment').value.trim();
@@ -1105,7 +1044,6 @@ $('cards').onclick = (e) => {
   openTaskView(card.dataset.task);
 };
 
-// Dropdown menus: the button toggles its list; any other click closes every open list.
 document.addEventListener('click', (e) => {
   const menu = e.target.closest('.menu-btn')?.closest('.menu');
   document.querySelectorAll('.menu.open').forEach((m) => { if (m !== menu) m.classList.remove('open'); });
@@ -1128,7 +1066,7 @@ $('task').onclick = async (e) => {
     const text = commentDraft.trim();
     const button = e.target.closest('button');
     if (!text || button.disabled) return;
-    button.disabled = true; // one comment per click
+    button.disabled = true;
     if (await addComment(openTask, text)) { commentDraft = ''; renderTask(); } else button.disabled = false;
   } else if (d.openChat) {
     selectChat(openTask);
@@ -1137,12 +1075,8 @@ $('task').onclick = async (e) => {
   }
 };
 
-// ---------- actions: context ----------
-
 $('ctxClose').onclick = () => $('ctxDialog').close();
 $('ctxDialog').onclose = () => { ctxOpen = null; };
-
-// ---------- actions: agents ----------
 
 $('agentList').onclick = async (e) => {
   const { share, unshare } = e.target.dataset;
@@ -1160,13 +1094,11 @@ $('agentList').onclick = async (e) => {
   if (await post(`/api/sessions/${unshare}/unshare`, {})) await refresh();
 };
 
-// Live updates. The browser stops reconnecting once the server has been unreachable, so reconnect here;
-// every (re)connection starts with an update event, which reloads anything missed meanwhile.
 const RECONNECT_DELAY_MS = 2000;
 function connect() {
   const events = new EventSource('/api/events');
   events.onmessage = refresh;
-  // A conversation's context was uploaded: reload when its context is open.
+
   events.addEventListener('context', (e) => {
     if ($('ctxDialog').open && e.data === ctxOpen) refresh();
   });
@@ -1174,8 +1106,6 @@ function connect() {
     if (events.readyState === EventSource.CLOSED) setTimeout(connect, RECONNECT_DELAY_MS);
   };
 }
-
-// ---------- Jira ----------
 
 $('jiraOpen').onclick = () => {
   const j = state.jira;
@@ -1200,11 +1130,8 @@ $('cards').addEventListener('click', (e) => {
   render();
 });
 
-// ---------- team ----------
-
 const UNRECOVERABLE = 'If every member loses their keys (all their laptops), the team\'s data cannot be recovered.';
 
-// The task whose members the dialog shows (lite mode: each task has its own members, invites and key).
 let teamTask = null;
 const scope = () => (teamTask ? { task: teamTask } : {});
 function openTeam(taskId = null) {
@@ -1220,7 +1147,7 @@ async function renderTeam() {
   const t = await r.json();
   if (!r.ok) { $('teamBody').innerHTML = `<div class="warn">${esc(t.detail ?? 'cannot load the team')}</div>`; return; }
   const when = (x) => `${day(x)} ${time(x)}`;
-  // Admins grant and revoke admin and remove members and devices; everyone can remove their own other devices.
+
   const label = (m) => esc(m.name ?? m.id);
   const members = t.members.map((m) => `
     <div class="row"><span class="grow">${label(m)} <span class="faint">${esc(m.email ?? '')}${m.admin ? ' · admin' : ''}</span></span>
@@ -1250,7 +1177,6 @@ async function renderTeam() {
       <div class="row"><span class="grow faint">You leave all your teams, and your conversations, context, name and email are deleted.</span><button class="btn small danger" data-delete-account>Delete my account</button></div></div>`;
 }
 
-// Lite mode: a task's members, its invite links (for whoever has them), leaving and deleting it.
 async function renderTaskMembers() {
   const r = await fetch(`/local/team?${new URLSearchParams({ task: teamTask })}`);
   const t = await r.json();
@@ -1281,7 +1207,7 @@ async function renderTaskMembers() {
 }
 
 const teamForms = () => `
-  <form id="joinForm" class="task-add"><input id="joinLink" placeholder="Invite link (collab-invite:…)" required style="flex:1" autocomplete="off"><button class="btn">Join</button></form>
+  <form id="joinForm" class="task-add"><input id="joinLink" placeholder="Invite link" required style="flex:1" autocomplete="off"><button class="btn">Join</button></form>
   <form id="createTeamForm" class="task-add"><input id="createTeamName" placeholder="New team name" required style="flex:1"><button class="btn">Create team</button></form>
   <div class="faint">${UNRECOVERABLE}</div>`;
 
@@ -1326,13 +1252,13 @@ document.addEventListener('submit', async (e) => {
     const inv = await local('/local/invites', { task: teamTask, for: $('inviteFor').value });
     if (!inv) return;
     await renderTeam();
-    $('inviteResult').innerHTML = `<div class="dialog-sub" style="margin-top:8px">Send this link yourself (collab does not send it), only to the person who should join: whoever uses it first joins the task. It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. They paste it into Join with link, or run ${esc(state.cli ?? 'collab')} join.</div><div class="invite-link">${esc(inv.link)}</div>`;
+    $('inviteResult').innerHTML = `<div class="dialog-sub" style="margin-top:8px">Send this link yourself (collab does not send it), only to the person who should join: whoever uses it first joins the task. It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. ${inv.link.startsWith('http') ? 'They open it in a browser: it shows one line that installs collab and joins.' : `They paste it into Join with link, or run ${esc(state.cli ?? 'collab')} join.`}</div><div class="invite-link">${esc(inv.link)}</div>`;
   } else if (e.target.id === 'inviteForm') {
     e.preventDefault();
     const inv = await local('/local/invites', { email: $('inviteEmail').value });
     if (!inv) return;
     await renderTeam();
-    $('inviteResult').innerHTML = `<div class="dialog-sub" style="margin-top:8px">Send this link to ${esc(inv.email)} yourself (collab does not send it). It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. They paste it into Join, or run collab join.</div><div class="invite-link">${esc(inv.link)}</div>`;
+    $('inviteResult').innerHTML = `<div class="dialog-sub" style="margin-top:8px">Send this link to ${esc(inv.email)} yourself (collab does not send it). It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. ${inv.link.startsWith('http') ? 'They open it in a browser: it shows one line that installs collab and joins.' : 'They paste it into Join, or run collab join.'}</div><div class="invite-link">${esc(inv.link)}</div>`;
   } else if (e.target.id === 'joinForm') {
     e.preventDefault();
     if (await local('/local/join', { link: $('joinLink').value })) { await refresh(); if ($('teamDialog').open) renderTeam(); }
@@ -1341,8 +1267,6 @@ document.addEventListener('submit', async (e) => {
     if (await local('/local/teams', { name: $('createTeamName').value })) { await refresh(); if ($('teamDialog').open) renderTeam(); }
   }
 });
-
-// ---------- lite mode: new task, join with a link ----------
 
 $('newTaskOpen').onclick = () => { $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
 document.addEventListener('click', (e) => {
@@ -1369,8 +1293,6 @@ $('chatHead').addEventListener('click', (e) => {
   const id = e.target.closest('[data-members]')?.dataset.members;
   if (id) openTeam(id);
 });
-
-// ---------- sign-in and team gate ----------
 
 function showGate(kind, detail) {
   let gate = $('gate');
@@ -1414,7 +1336,6 @@ async function signIn() {
   }
 }
 
-// A link to a task (?task=, e.g. from its Jira ticket) opens its chat for members, else the task to join it.
 async function start() {
   await refresh();
   if (!state?.team && !lite) return;

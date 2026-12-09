@@ -1,16 +1,8 @@
-"""initial schema
-
-Revision ID: 0001
-Revises: 
-Create Date: 2026-11-25 13:43:42.680630
-
-"""
 from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 
-# revision identifiers, used by Alembic.
 revision: str = '0001'
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
@@ -18,7 +10,6 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Upgrade schema."""
     op.create_table('teams',
     sa.Column('id', sa.String(length=64), nullable=False),
     sa.Column('name', sa.Text(), nullable=False),
@@ -229,9 +220,7 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_tokens_user_id'), ['user_id'], unique=False)
 
 
-
 def downgrade() -> None:
-    """Downgrade schema."""
     with op.batch_alter_table('tokens', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_tokens_user_id'))
         batch_op.drop_index(batch_op.f('ix_tokens_expires_at'))

@@ -1,5 +1,3 @@
-"""A task's chat, with questions to a member's own AI (Ask AI), answered by the asker's gateway."""
-
 import time
 
 import sqlalchemy as sa
@@ -24,7 +22,6 @@ async def entry_exists(conn: AsyncConnection, tid: str, eid: str) -> None:
 
 
 async def mark_read(conn: AsyncConnection, tid: str, user: str) -> int:
-    """The user has read all of the task's chat; how many entries that is."""
     n = (await conn.execute(sa.select(sa.func.count()).select_from(db.chat_entries).where(E.task_id == tid))).scalar_one()
     if not (await conn.execute(sa.update(db.chat_reads).where(R.task_id == tid, R.user_id == user)
                                .values(n=n))).rowcount:
@@ -34,10 +31,10 @@ async def mark_read(conn: AsyncConnection, tid: str, user: str) -> int:
 
 class ChatIn(BaseModel):
     id: str
-    text: str  # enc
-    ask: bool = False  # a question for the user's own AI, answered from the context of all the task's agents
-    session: str | None = None  # the user's agent writing it (through the collab plugin), if not the user
-    notice: str | None = None  # enc
+    text: str
+    ask: bool = False
+    session: str | None = None
+    notice: str | None = None
 
 
 @router.post("/api/tasks/{tid}/chat")
@@ -51,7 +48,7 @@ async def post_chat(tid: str, b: ChatIn, c: Caller = Depends(caller)):
         ai = b.session is not None
         entry = {"task_id": tid, "id": b.id, "by": c.id, "ai": ai, "ask": b.ask, "text": b.text, "at": time.time(),
                  "status": "requested" if b.ask else None, "device_id": c.device["id"] if b.ask else None,
-                 "error": None, "answers": None,  # a question is answered by the asking device's gateway
+                 "error": None, "answers": None,
                  "rev": await next_rev(conn, t["team_id"])}
         await conn.execute(sa.insert(db.chat_entries).values(**entry))
         if not ai:
@@ -65,14 +62,13 @@ async def post_chat(tid: str, b: ChatIn, c: Caller = Depends(caller)):
 
 class AnswerIn(BaseModel):
     id: str
-    text: str | None = None  # enc
-    error: str | None = None  # enc
-    notice: str | None = None  # enc
+    text: str | None = None
+    error: str | None = None
+    notice: str | None = None
 
 
 @router.post("/api/tasks/{tid}/chat/{eid}/answer")
 async def answer_question(tid: str, eid: str, b: AnswerIn, c: Caller = Depends(caller)):
-    """The answer to a question in the chat, from the asker's device that ran it."""
     async with db.transaction() as conn:
         t = await team_task(conn, tid, c, lock=True)
         q = await db.one(conn, sa.select(db.chat_entries).where(E.task_id == tid, E.id == eid, E.ask))

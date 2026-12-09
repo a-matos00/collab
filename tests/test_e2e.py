@@ -12,9 +12,9 @@ def test_value_round_trip_and_associated_data():
     assert value.startswith("e1.") and "secret" not in value
     assert e2e.decrypt_text(KEYS, value, "t|chat|m1|text") == "secret plan"
     with pytest.raises(e2e.DecryptError):
-        e2e.decrypt_text(KEYS, value, "t|chat|m2|text")  # moved to another message
+        e2e.decrypt_text(KEYS, value, "t|chat|m2|text")
     with pytest.raises(e2e.DecryptError):
-        e2e.decrypt_text({1: KEYS[1]}, value, "t|chat|m1|text")  # key version 2 missing
+        e2e.decrypt_text({1: KEYS[1]}, value, "t|chat|m1|text")
     with pytest.raises(e2e.DecryptError):
         e2e.decrypt_text(KEYS, "plain text", "t|chat|m1|text")
 

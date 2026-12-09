@@ -1,6 +1,3 @@
-"""The MCP tools of a conversation: tasks given by Jira key, and the error of a chat message from a conversation that
-is not shared."""
-
 import mcp_server
 import pytest
 

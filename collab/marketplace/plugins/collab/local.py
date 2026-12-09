@@ -1,20 +1,12 @@
-"""Where this laptop's collab gateway runs and how the plugin, its hooks and collab reach it.
-
-The gateway (gateway.py) is one process per laptop and profile. It holds the keys, signs in to the collab server,
-encrypts and decrypts, and serves the UI on 127.0.0.1. Everything else talks to it with the local token, a random
-secret in a file only this user can read.
-
-Standard library only: the hooks run with the system python3.
-Env: COLLAB_PROFILE (default "default") keeps a separate gateway, keys and sign-in, e.g. to try two developers on one
-laptop.
-"""
-
-import ipaddress
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
 import signal
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -22,19 +14,18 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-GATEWAY_PORT = 4100  # of the default profile; other profiles get a free port
-GATEWAY_START_SECONDS = 60  # the first start installs the gateway's dependencies with uv
+GATEWAY_PORT = 4100
+GATEWAY_START_SECONDS = 60
 GATEWAY_POLL_SECONDS = 0.25
 REQUEST_TIMEOUT_SECONDS = 30
 
 PROFILE = os.environ.get("COLLAB_PROFILE") or "default"
 if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", PROFILE):
     raise SystemExit("COLLAB_PROFILE may contain only letters, digits, - and _")
-# The command for this profile, as messages name it: collab-lite runs the profile "lite".
 CLI = {"default": "collab", "lite": "collab-lite"}.get(PROFILE, f"collab --profile {PROFILE}")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "collab" / PROFILE
-CONFIG_FILE = STATE / "config.json"  # {"server": url, "mode": "full" | "lite"}, written by collab setup
-GATEWAY_FILE = STATE / "gateway.json"  # {"port", "pid"} of the running gateway
+CONFIG_FILE = STATE / "config.json"
+GATEWAY_FILE = STATE / "gateway.json"
 TOKEN_FILE = STATE / "local-token"
 LOG_FILE = STATE / "gateway.log"
 PLUGIN_DIR = Path(__file__).parent
@@ -58,7 +49,6 @@ def read_json(path: Path) -> dict:
 
 
 def write_private(path: Path, text: str) -> None:
-    """Write a file only this user can read, replacing it in one step."""
     private_dir()
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -72,8 +62,6 @@ def server_url() -> str | None:
 
 
 def mode() -> str:
-    """The server's mode, as collab setup found it: "full" (Atlassian sign-in, tasks from Jira) or "lite" (no Atlassian
-    or Jira, tasks made in the UI, joined with invite links)."""
     return read_json(CONFIG_FILE).get("mode") or "full"
 
 
@@ -81,42 +69,114 @@ def lite() -> bool:
     return mode() == "lite"
 
 
-def private_host(host: str | None) -> bool:
-    """This machine, an address of a private network (e.g. 192.168.1.20, 10.0.0.5), or a .local name of the network."""
-    if not host:
-        return False
-    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_private
-    except ValueError:
-        return False
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+INVITE_PREFIX = "collab-invite:"
+INVITE_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"  # as the server's config.INVITE_ALPHABET
+SHORT_INVITE = re.compile(rf"(https?://[^/?#\s]+)/([{INVITE_ALPHABET}]{{6}})([{INVITE_ALPHABET}]{{10}})/?")
+
+
+def short_invite(link: str) -> tuple[str, str, str] | None:
+    """A short invite link, https://SERVER/CODE: the server, the invite id and its secret."""
+    m = SHORT_INVITE.fullmatch(link.strip())
+    return (m[1], m[2], m[3]) if m else None
+
+
+def is_invite(text: str) -> bool:
+    return text.strip().startswith(INVITE_PREFIX) or short_invite(text) is not None
+CERT_FILE = STATE / "server-cert.pem"
+PIN_HELP = "use an invite link, or the server's address with ?pin= as the server prints it at start"
 
 
 def secure_url(url: str) -> bool:
-    """https, or http on this machine or a private network (an office LAN): elsewhere session tokens must never travel
-    readable."""
+    """https, or http only on this machine."""
     parts = urllib.parse.urlsplit(url)
-    return parts.scheme == "https" or (parts.scheme == "http" and private_host(parts.hostname))
+    return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOCAL_HOSTS)
 
 
-def server_mode(url: str) -> str:
-    """Ask the collab server at url for its mode."""
+def split_pin(url: str) -> tuple[str, str | None]:
+    """A server address and the pin of its certificate, from `https://host:port?pin=PIN`."""
+    base, _, query = url.partition("?")
+    pin = urllib.parse.parse_qs(query).get("pin", [None])[0]
+    return base.rstrip("/"), pin
+
+
+def server_pin() -> str | None:
+    return read_json(CONFIG_FILE).get("pin")
+
+
+def server_address() -> str | None:
+    """The server address as setup takes it, with the certificate's pin when it has one."""
+    server, pin = server_url(), server_pin()
+    return f"{server}?pin={pin}" if server and pin else server
+
+
+def fingerprint(pem: str) -> str:
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def pinned_certificate(url: str, pin: str) -> str:
+    """The server's certificate, checked against the pin from the invite link or address."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https":
+        raise GatewayError(f"a pinned server address must start with https://: {url}")
     try:
-        with urllib.request.urlopen(url.rstrip("/") + "/api/info", timeout=REQUEST_TIMEOUT_SECONDS) as r:
+        pem = ssl.get_server_certificate((parts.hostname, parts.port or 443), timeout=REQUEST_TIMEOUT_SECONDS)
+    except (OSError, ValueError) as e:
+        raise GatewayError(f"the collab server at {url} is not reachable: {e}") from e
+    if not hmac.compare_digest(fingerprint(pem), pin):
+        raise GatewayError(f"the collab server at {url} does not have the certificate the link names; something "
+                           "between you and it may be listening in. Ask for a new invite link.")
+    return pem
+
+
+def context_for(cert: str | None) -> ssl.SSLContext | None:
+    """Trusts only the pinned certificate; the address may change on a network, the certificate may not."""
+    if not cert:
+        return None
+    context = ssl.create_default_context(cadata=cert)
+    context.check_hostname = False
+    return context
+
+
+def ssl_context() -> ssl.SSLContext | None:
+    if not server_pin():
+        return None
+    try:
+        return context_for(CERT_FILE.read_text())
+    except FileNotFoundError:
+        raise GatewayError(f"this laptop lost the collab server's certificate; run {CLI} setup again") from None
+
+
+def server_mode(url: str, context: ssl.SSLContext | None = None) -> str:
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/api/info", timeout=REQUEST_TIMEOUT_SECONDS,
+                                    context=context) as r:
             found = json.loads(r.read() or b"{}").get("mode")
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise GatewayError(f"the collab server at {url} has a certificate this laptop cannot check; "
+                               f"{PIN_HELP}") from e
+        raise GatewayError(f"the collab server at {url} is not reachable: {e}") from e
+    except (OSError, ValueError) as e:
         raise GatewayError(f"the collab server at {url} is not reachable: {e}") from e
     if found not in ("full", "lite"):
         raise GatewayError(f"{url} does not answer as a collab server")
     return found
 
 
-def set_server(url: str, mode_: str = "full") -> None:
+def set_server(url: str, mode_: str = "full", pin: str | None = None, cert: str | None = None) -> None:
     if not secure_url(url):
-        raise GatewayError("the collab server address must start with https:// (http only on this machine or a "
-                           f"private network): {url}")
-    write_private(CONFIG_FILE, json.dumps({**read_json(CONFIG_FILE), "server": url.rstrip("/"), "mode": mode_}))
+        raise GatewayError(f"the collab server address must start with https:// (http only for localhost): {url}")
+    if bool(pin) != bool(cert):
+        raise GatewayError("a pinned server needs its certificate")
+    if cert:
+        write_private(CERT_FILE, cert)
+    else:
+        CERT_FILE.unlink(missing_ok=True)
+    config = {k: v for k, v in read_json(CONFIG_FILE).items() if k != "pin"}
+    write_private(CONFIG_FILE, json.dumps({**config, "server": url.rstrip("/"), "mode": mode_,
+                                           **({"pin": pin} if pin else {})}))
 
 
 def local_token() -> str:
@@ -163,8 +223,6 @@ def alive(base: str | None) -> bool:
 
 
 def stop() -> None:
-    """Stop this profile's running gateway; the next request starts it again (with a new server address, mode or
-    plugin code)."""
     pid = read_json(GATEWAY_FILE).get("pid")
     if not isinstance(pid, int) or pid <= 0 or not alive(base_url()):
         return
@@ -180,7 +238,6 @@ def stop() -> None:
 
 
 def ensure() -> str:
-    """The running gateway's address; starts it when it is not running."""
     base = base_url()
     if alive(base):
         return base
@@ -202,13 +259,11 @@ def ensure() -> str:
 
 
 def call(method: str, route: str, body=None, timeout: float | None = REQUEST_TIMEOUT_SECONDS) -> dict:
-    """A request to the gateway (started when needed). Raises GatewayError with the gateway's message."""
     return _request(ensure(), method, route, body, timeout)
 
 
 def call_bytes(method: str, route: str, data: bytes | None = None,
                timeout: float | None = REQUEST_TIMEOUT_SECONDS) -> tuple[bytes, str]:
-    """A request to the gateway with a raw body (a file), returning the raw response and its content type."""
     req = urllib.request.Request(ensure() + route, data=data, method=method, headers={
         "content-type": "application/octet-stream", "authorization": f"Bearer {local_token()}"})
     try:

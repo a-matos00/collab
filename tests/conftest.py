@@ -1,6 +1,3 @@
-"""Test setup: the plugin's modules on the path, a private state directory, and an in-memory keychain in place of
-the OS keychain (the tests never touch the developer's real keychain)."""
-
 import os
 import sys
 import tempfile
@@ -12,9 +9,9 @@ os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="collab-test-state-")
 os.environ.pop("COLLAB_PROFILE", None)
 sys.path[:0] = [str(PLUGIN), str(ROOT)]
 
-import keyring  # noqa: E402
-import keyring.backend  # noqa: E402
-import keyring.errors  # noqa: E402
+import keyring
+import keyring.backend
+import keyring.errors
 
 
 class MemoryKeyring(keyring.backend.KeyringBackend):
@@ -36,3 +33,13 @@ class MemoryKeyring(keyring.backend.KeyringBackend):
 
 
 keyring.set_keyring(MemoryKeyring())
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_public_ip(monkeypatch):
+    """Tests never ask the internet for this machine's address; a first start then suggests the network address."""
+    from collab import https
+    monkeypatch.setattr(https, "public_ip", lambda: None)

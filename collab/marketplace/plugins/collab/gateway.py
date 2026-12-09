@@ -2,29 +2,6 @@
 # requires-python = ">=3.11"
 # dependencies = ["fastapi", "uvicorn", "httpx", "pynacl>=1.6", "keyring"]
 # ///
-"""Collab gateway: this laptop's only connection to the collab server, and the only place that holds keys.
-
-One process per laptop and profile (see local.py), started on demand by collab, the collab MCP server or the
-sync hooks. It
-- signs in to the server with Atlassian (the browser opens; the session token goes to the OS keychain),
-- keeps this device's keys and the team keys in the OS keychain and refuses to run without one,
-- encrypts everything it sends and decrypts everything it receives (e2e.py), so the server only stores ciphertext,
-- checks every team's history before using its keys: each key version must be signed by a device of the team and
-  lock the previous one, each device must carry a stamp made with the team key and an invite signed by a team device,
-- signs everything it encrypts with this device's key, and checks on reading that the signer is a device of the
-  team belonging to the author the server names, so the server cannot change who wrote what,
-- tells this developer locally (not through the server) when devices join or leave a team,
-- creates teams, invites (the link carries the secret, which never reaches the server), joins, and removals (a new
-  team key for the remaining devices, signed by this device),
-- serves the UI and a plaintext API with the same routes to the browser, the MCP servers and the sync on
-  127.0.0.1 only, protected with the local token (local.py) or, for the browser, a cookie set from it.
-
-Lite mode (the server's mode, local.lite()): no Atlassian and no Jira. The laptop registers its device keys with a name
-the developer chooses (kept here and uploaded encrypted, like a profile). Each task is a team of its own with one task:
-creating a task creates its team and key, its invite links let people join it, and the UI and the tools show the tasks
-of all of them together.
-"""
-
 import asyncio
 import contextlib
 import contextvars
@@ -54,23 +31,21 @@ import local
 import sync
 
 STATIC = Path(__file__).parent / "static"
-# {"activeTeam": id, "versions": {team: newest key version seen}, "known": {team: [checked device ids]},
-#  "notices": {team: [local notifications]}}
 SETTINGS_FILE = local.STATE / "settings.json"
 LOCK_FILE = local.STATE / "gateway.lock"
 RECONNECT_DELAY_SECONDS = 2
-NOTICES_KEPT = 200  # local notifications kept per team
-ROTATE_ATTEMPTS = 3  # a removal is retried this often when the team changed meanwhile
+NOTICES_KEPT = 200
+ROTATE_ATTEMPTS = 3
 INVITE_PREFIX = "collab-invite:"
 UNREADABLE = "(cannot be decrypted on this device)"
-JIRA_POLL_SECONDS = 30  # how often this gateway polls its teams' Jira tickets
-JIRA_FULL_CHECK_SECONDS = 600  # how often it checks the whole query, to archive tasks whose tickets are gone
-CHAT_PAGE = 50  # chat messages per page: the UI and get_chat show the latest page and load older ones on request
-JIRA_DONE = "done"  # key of Jira's status category of finished tickets
+JIRA_POLL_SECONDS = 30
+JIRA_FULL_CHECK_SECONDS = 600
+CHAT_PAGE = 50
+JIRA_DONE = "done"
 
 
 class TeamError(Exception):
-    """A team's data on the server does not pass the checks; its keys are not used."""
+    pass
 
 
 def fail(status: int, detail: str):
@@ -85,7 +60,6 @@ def save_settings(**changes) -> None:
     local.write_private(SETTINGS_FILE, json.dumps({**settings(), **changes}))
 
 
-# Values of the current request that failed their checks (shown to the developer as a warning).
 problems: contextvars.ContextVar[list | None] = contextvars.ContextVar("problems", default=None)
 
 
@@ -96,9 +70,6 @@ def problem(text: str) -> None:
         found.append(text)
 
 
-# ---------- the gateway's state ----------
-
-
 class Gateway:
     def __init__(self, server: str, port: int):
         self.server, self.port = server, port
@@ -106,34 +77,30 @@ class Gateway:
         self.keychain = e2e.Keychain(f"collab/{local.PROFILE}/{server}")
         stored = self.keychain.get("device")
         self.device = e2e.Device.from_json(stored) if stored else None
-        self.session = self.keychain.get("session")  # {token, user: {id, name, email}}
-        self.http = httpx.AsyncClient(base_url=server, timeout=60)
-        self.teams: dict[str, dict] = {}  # team id -> checked team {view, roster, untrusted, keys, packages, check}
-        # team id -> {rev, tasks, notifications}: the team's tasks and notifications as on the server, up to its count
-        # of changes rev (see server_state)
+        self.session = self.keychain.get("session")
+        self.pin = local.server_pin()
+        self.http = httpx.AsyncClient(base_url=server, timeout=60, verify=local.ssl_context() or True)
+        self.teams: dict[str, dict] = {}
         self.states: dict[str, dict] = {}
-        # team id -> {(team check, value, aad, author): (contents, problem)}: values already decrypted and checked,
-        # while the team's devices and keys are unchanged and the value is still in the team's state
         self.opened: dict[str, dict] = {}
         self.task_team: dict[str, str] = {}
         self.session_team: dict[str, str] = {}
-        self.locals: set[asyncio.Queue] = set()  # the UI's local event streams
-        self.reported: list[str] | None = None  # the open conversations last reported to the server
-        self.login: dict | None = None  # {state, url, error} of a sign-in started here
-        self.login_secret: tuple[str, e2e.Device] | None = None  # its id and the device keys it registers
-        self.session_owner: dict[str, str] = {}  # session id -> owner, as the server says (checked by signatures)
+        self.locals: set[asyncio.Queue] = set()
+        self.reported: list[str] | None = None
+        self.login: dict | None = None
+        self.login_secret: tuple[str, e2e.Device] | None = None
+        self.session_owner: dict[str, str] = {}
         self.connected = asyncio.Event()
         self.jira_http = httpx.AsyncClient(follow_redirects=True)
-        self.jira_wake = asyncio.Event()  # set to poll Jira now
-        self.jira_polled: dict[str, tuple[tuple[str, str], float]] = {}  # team -> (connection, time) of the last poll
-        self.jira_checked: dict[str, tuple[tuple[str, str], float]] = {}  # same, of the last check of the whole query
-        self.departures: set[str] = set()  # teams whose members who left are being removed from the key
-        self.jira_errors: dict[str, str] = {}  # team -> why its last Jira poll failed
-        self.local_sessions: dict[str, dict] = settings().get("localSessions", {})  # see remember_session()
-        self.asking: set[str] = set()  # chat questions being answered here
-        self.background: set[asyncio.Task] = set()  # keeps running background tasks referenced
+        self.jira_wake = asyncio.Event()
+        self.jira_polled: dict[str, tuple[tuple[str, str], float]] = {}
+        self.jira_checked: dict[str, tuple[tuple[str, str], float]] = {}
+        self.departures: set[str] = set()
+        self.jira_errors: dict[str, str] = {}
+        self.local_sessions: dict[str, dict] = settings().get("localSessions", {})
+        self.asking: set[str] = set()
+        self.background: set[asyncio.Task] = set()
 
-    # ----- server -----
 
     @property
     def me(self) -> dict:
@@ -142,8 +109,7 @@ class Gateway:
         return self.session["user"]
 
     async def api(self, method: str, route: str, **kwargs):
-        """A request to the collab server as this device. Server errors are passed on with their message."""
-        self.me  # noqa: B018 (raises when not signed in)
+        self.me
         headers = {**kwargs.pop("headers", {}), "authorization": f"Bearer {self.session['token']}"}
         try:
             r = await self.http.request(method, route, headers=headers, **kwargs)
@@ -173,7 +139,6 @@ class Gateway:
         self.opened.clear()
         broadcast("update")
 
-    # ----- team keys -----
 
     def stored_keys(self, tid: str) -> dict[int, bytes]:
         return {int(v): e2e.b64d(k) for v, k in (self.keychain.get(f"team:{tid}") or {}).items()}
@@ -182,7 +147,6 @@ class Gateway:
         self.keychain.set(f"team:{tid}", {str(v): e2e.b64e(k) for v, k in sorted(keys.items())})
 
     async def team(self, tid: str, view: dict | None = None) -> dict:
-        """The team after checking its devices and key history; cached until the server shows a change."""
         if view is None:
             view = next((v for v in await self.get("/api/teams") if v["id"] == tid), None)
             if view is None:
@@ -195,7 +159,7 @@ class Gateway:
             await self.own_profile(tid, view)
             return cached
         k = await self.get(f"/api/teams/{tid}/keys")
-        if k["keyVersion"] != view["keyVersion"]:  # changed between the two requests
+        if k["keyVersion"] != view["keyVersion"]:
             view = next((v for v in await self.get("/api/teams") if v["id"] == tid), view)
         packages = {p["version"]: p for p in k["packages"]}
         stored = self.stored_keys(tid)
@@ -223,8 +187,6 @@ class Gateway:
         return self.teams[tid]
 
     def open_view(self, tid: str, view: dict) -> None:
-        """Members' names and emails and devices' labels, which the server only has encrypted: each written by the
-        member themselves (checked against their devices' signatures)."""
         for uid, u in view["users"].items():
             p = self.dec_json(tid, u.get("profile"), "profile", uid, "profile", None, uid) or {}
             u.update(name=p.get("name") or uid, email=p.get("email", ""))
@@ -232,8 +194,6 @@ class Gateway:
                           for d in view["devices"] if d.get("label")}
 
     async def own_profile(self, tid: str, view: dict) -> None:
-        """Upload this member's name and email (from their Atlassian sign-in) and this device's name, encrypted, when
-        the team does not have them yet or they changed."""
         me = self.me
         profile = {"name": me["name"], "email": me.get("email", "")}
         mine = view["users"].get(me["id"], {})
@@ -247,8 +207,6 @@ class Gateway:
             view["labels"][self.device.id] = socket.gethostname()
 
     def note_changes(self, tid: str, view: dict, roster: dict) -> None:
-        """Local notifications when checked devices join or leave the team. They come from this laptop's own check of
-        the team, so the server can neither hide nor fake them."""
         s = settings()
         before = s.get("known", {}).get(tid)
         now = sorted(roster)
@@ -284,9 +242,6 @@ class Gateway:
 
     def fill_keys(self, tid: str, view: dict, packages: dict, keys: dict[int, bytes], recovery: dict | None,
                   newest: int = 0) -> dict:
-        """All key versions of the team: from the keychain, this device's recovery copy, the copies sealed to this
-        device in newer versions' packages, and the key history (each version locks the previous one). newest: the
-        newest version this laptop has seen; the server showing an older one is refused."""
         keys = dict(keys)
         did = self.device.id
         if not keys:
@@ -317,7 +272,6 @@ class Gateway:
                 "signature": self.device.sign("recovery", {"team": tid, "device": self.device.id, "version": version,
                                                            "box": box})}
 
-    # ----- values -----
 
     def keys(self, tid: str) -> tuple[dict[int, bytes], int]:
         t = self.teams.get(tid)
@@ -326,8 +280,6 @@ class Gateway:
         return t["keys"], t["view"]["keyVersion"]
 
     def enc(self, tid: str, value, kind: str, oid: str, field: str, **extra) -> str:
-        """A value (text or JSON) encrypted with the team key, signed inside the encryption by this device together
-        with where it belongs, the time and extra (e.g. prev: the message before it)."""
         return self.seal(*self.keys(tid), tid, value, kind, oid, field, **extra)
 
     def seal(self, keys: dict[int, bytes], version: int, tid: str, value, kind: str, oid: str, field: str, **extra):
@@ -337,19 +289,15 @@ class Gateway:
         return e2e.encrypt_json(keys, version, env, aad)
 
     def unseal(self, tid: str, value, kind: str, oid: str, field: str, author: str | None = None) -> dict | None:
-        """The signed contents {v, d, t, user, ...} of a value, after checking that a device of the team signed it
-        and, with author, that the device belongs to the author the server names. None, reported as a problem, when
-        it fails: changed by the server, moved elsewhere, or written by someone outside the team. A value checked
-        before with the team's current devices and keys is not decrypted again."""
         aad, what = f"{tid}|{kind}|{oid}|{field}", f"{kind} {oid} {field}"
-        self.keys(tid)  # fails when the team is not loaded
+        self.keys(tid)
         if isinstance(value, str):
             key = (self.teams[tid]["check"], value, aad, author)
             opened = self.opened.setdefault(tid, {})
             if key not in opened:
                 opened[key] = self.open_value(tid, value, aad, author, what)
             env, failed = opened[key]
-        else:  # not a value the gateways write
+        else:
             env, failed = self.open_value(tid, value, aad, author, what)
         if failed:
             problem(failed)
@@ -357,7 +305,6 @@ class Gateway:
         return copy.deepcopy(env)
 
     def open_value(self, tid: str, value, aad: str, author: str | None, what: str) -> tuple[dict | None, str | None]:
-        """(contents, None) of a value that passes the checks of unseal, or (None, why it failed)."""
         try:
             env = e2e.decrypt_json(self.keys(tid)[0], value, aad)
             signature = env.pop("s")
@@ -383,16 +330,13 @@ class Gateway:
         return default if env is None else env["v"]
 
     def notice(self, tid: str, kind: str, task: str | None, text: str, many: str | None = None) -> str:
-        """The text of the notification the server shows teammates for an action, encrypted and signed."""
         return self.enc(tid, {"text": text, "many": many}, "notice", kind, task or "")
 
-    # ----- names -----
 
     def users(self, tid: str) -> dict:
         return self.teams[tid]["view"]["users"] if tid in self.teams else {}
 
     def member_of(self, tid: str, atlassian_id: str | None) -> str | None:
-        """The team member with this Atlassian account id (as Jira names people), if any."""
         return atlassian_id if atlassian_id in self.users(tid) else None
 
     def name(self, tid: str, uid: str | None) -> str:
@@ -401,11 +345,10 @@ class Gateway:
         return self.users(tid).get(uid, {}).get("name") or uid or ""
 
 
-gw: "Gateway" = None  # set by main()
+gw: "Gateway" = None
 
 
 def unit() -> str:
-    """What members are in: a team, or in lite mode a task."""
     return "task" if gw.lite else "team"
 
 
@@ -420,13 +363,6 @@ def lite_mode() -> None:
 
 
 def replay(tid: str, view: dict, packages: dict, keys: dict[int, bytes]) -> tuple[dict, list[str]]:
-    """The team's trusted devices, worked out from its whole history with this device's keys:
-    - key version 1 starts with the creator's device, stamped with key 1;
-    - each later version's package must be signed by a trusted device, lock the previous key, and lists the
-      remaining devices, which replace the trusted ones;
-    - a device that joined at version v must carry a stamp made with key v and an invite signed by a trusted device.
-    Returns the trusted devices the server shows as active, the ids of active devices that are not trusted, and every
-    device that was trusted at some point (their signatures on older data stay valid after they leave)."""
     devices = sorted(view["devices"], key=lambda d: d["addedAt"])
     roster: dict[str, dict] = {}
     known: dict[str, dict] = {}
@@ -465,14 +401,9 @@ def replay(tid: str, view: dict, packages: dict, keys: dict[int, bytes]) -> tupl
     return {k: r for k, r in roster.items() if k in active}, sorted(active - set(roster)), known
 
 
-# ---------- local event streams ----------
-
-
 def broadcast(event: str, data: str = "") -> None:
-    """event "update" (reload) or "context" (data: the session id whose context grew)."""
     for q in gw.locals:
         q.put_nowait((event, data))
-
 
 
 def running(pid) -> bool:
@@ -488,16 +419,13 @@ def running(pid) -> bool:
 
 
 def presence() -> list[str]:
-    """This laptop's open conversations: started and not ended (hooks), and their Claude Code process still runs."""
     for i in gw.local_sessions.values():
         if i.get("open") and i.get("pid") and not running(i["pid"]):
-            i["open"] = False  # ended without SessionEnd (closed terminal, crash)
+            i["open"] = False
     return sorted(sid for sid, i in gw.local_sessions.items() if i.get("open"))
 
 
 async def push_presence(again: bool = False) -> None:
-    """Tell the server which conversations are open here, when that changed since the last report (again: also when
-    it did not, for a conversation the server has just registered)."""
     now = presence()
     if gw.session and gw.connected.is_set() and (again or now != gw.reported):
         with contextlib.suppress(HTTPException):
@@ -506,7 +434,6 @@ async def push_presence(again: bool = False) -> None:
 
 
 async def server_events() -> None:
-    """Follow the server's events while signed in; relay them to the local streams."""
     while True:
         if not gw.session:
             await asyncio.sleep(RECONNECT_DELAY_SECONDS)
@@ -520,10 +447,10 @@ async def server_events() -> None:
                 if r.is_error:
                     raise httpx.HTTPError(f"HTTP {r.status_code}")
                 gw.connected.set()
-                gw.reported = None  # a new connection: report again
+                gw.reported = None
                 await push_presence()
                 in_background(resume_asks())
-                sync_all()  # uploads what could not be uploaded while the server was unreachable
+                sync_all()
                 event = "message"
                 async for line in r.aiter_lines():
                     if not line:
@@ -539,19 +466,15 @@ async def server_events() -> None:
         await asyncio.sleep(RECONNECT_DELAY_SECONDS)
 
 
-# ---------- app and local protection ----------
-
 app = FastAPI()
 
 
 def cookie_name() -> str:
-    return f"collab_{gw.port}"  # cookies are shared by all ports of a host: one per gateway
+    return f"collab_{gw.port}"
 
 
 @app.middleware("http")
 async def protect(request: Request, call_next):
-    """Only this user's programs and their browser may use the gateway: the Host must be this gateway (no DNS
-    rebinding), other sites may not send requests (Origin), and every API request carries the local token."""
     hosts = {f"127.0.0.1:{gw.port}", f"localhost:{gw.port}"}
     if request.headers.get("host") not in hosts:
         return JSONResponse({"detail": "wrong host"}, 403)
@@ -571,7 +494,6 @@ async def protect(request: Request, call_next):
 
 @app.get("/open")
 async def open_ui(k: str = "", task: str = ""):
-    """Opened by collab ui with the local token: sets the browser's cookie, then shows the UI."""
     if k != local.local_token():
         return HTMLResponse(f"Invalid link. Run {local.CLI} ui.", 403)
     r = RedirectResponse(f"/?task={urllib.parse.quote(task)}" if task else "/", 303)
@@ -591,9 +513,6 @@ async def index(request: Request):
 @app.get("/local/ping")
 async def ping():
     return {"ok": True, "profile": local.PROFILE}
-
-
-# ---------- sign-in ----------
 
 
 @app.get("/local/status")
@@ -633,8 +552,6 @@ async def current_team(team: str | None = None) -> str:
 
 @app.post("/local/login")
 async def login():
-    """Start signing in with Atlassian; the caller opens the returned URL in a browser. After Atlassian the browser
-    comes back to this gateway (/local/login/done), which alone can finish the sign-in."""
     if gw.lite:
         fail(400, f"this collab server has no Atlassian sign-in: sign in with your name ({local.CLI} login)")
     device = gw.device or e2e.Device.new()
@@ -717,7 +634,6 @@ def done_page(title: str, text: str, status: int = 200) -> HTMLResponse:
 
 @app.get("/local/login/done")
 async def login_done(id: str = "", code: str = "", error: str = ""):
-    """The browser's return from Atlassian: finish the sign-in this gateway started."""
     pending = gw.login_secret
     if not pending or not gw.login or gw.login["state"] != "pending" or not secrets.compare_digest(pending[0], id):
         return done_page("Not signed in", f"This sign-in was not started on this laptop. Run {local.CLI} login here.",
@@ -747,9 +663,6 @@ async def login_done(id: str = "", code: str = "", error: str = ""):
 
 @app.post("/local/register")
 async def register(request: Request):
-    """Lite mode: sign in with this laptop's device keys (made now when there are none) and the name the developer
-    chose, which teammates see. The server gets the keys and a signature made with them; the name goes only encrypted
-    to the tasks."""
     lite_mode()
     name = str((await body(request)).get("name") or (gw.session or {}).get("user", {}).get("name") or "").strip()
     if not name:
@@ -777,7 +690,6 @@ async def register(request: Request):
 
 @app.post("/local/name")
 async def rename(request: Request):
-    """Lite mode: the name teammates see; uploaded to each task with the next load."""
     lite_mode()
     name = str((await body(request)).get("name", "")).strip()
     if not name:
@@ -801,9 +713,6 @@ async def logout():
     return {"signedIn": False}
 
 
-# ---------- teams ----------
-
-
 async def body(request: Request) -> dict:
     try:
         data = await request.json()
@@ -816,7 +725,6 @@ async def body(request: Request) -> dict:
 
 @app.post("/local/teams")
 async def create_team(request: Request):
-    """Create a team: its first key is made here and never leaves this laptop readable."""
     full_mode()
     b = await body(request)
     name = str(b.get("name", "")).strip()
@@ -829,8 +737,6 @@ async def create_team(request: Request):
 
 
 async def new_team(name: str, task: dict | None = None) -> tuple[str, str | None]:
-    """Create a team named name (in lite mode with its task {name, description}); its first key is made here and
-    never leaves this laptop readable. Returns its id and its task's id."""
     me = gw.me
     tid, key = e2e.new_id(), e2e.new_key()
     keys = {1: key}
@@ -850,8 +756,6 @@ async def new_team(name: str, task: dict | None = None) -> tuple[str, str | None
 
 @app.post("/api/tasks")
 async def create_task(request: Request):
-    """Lite mode: a new task with this developer as its only member. It is a team of its own, with its own key;
-    teammates join it with its invite links."""
     lite_mode()
     b = await body(request)
     name = str(b.get("name", "")).strip()
@@ -876,8 +780,6 @@ async def choose_team(request: Request):
 
 @app.get("/local/team")
 async def team_info(team: str | None = None, task: str | None = None):
-    """The team's members and devices (with key fingerprints to compare), open invites and unchecked devices. task: in
-    lite mode, the task whose team it is."""
     tid = await team_of(team, task)
     t = await gw.team(tid)
     v = t["view"]
@@ -895,14 +797,12 @@ async def team_info(team: str | None = None, task: str | None = None):
 
 
 def invite_out(tid: str, view: dict, i: dict) -> dict:
-    """An open invite: for whom (the email; in lite mode the inviter's note) and by whom."""
     by = next((d["user"] for d in view["devices"] if d["id"] == i["by"]), None)
     return {k: i[k] for k in ("id", "createdAt", "expiresAt")} | {
         "by": gw.name(tid, by), "email": gw.dec(tid, i["emailSeal"], "invite", i["id"], "email", author=by)}
 
 
 async def team_of(team: str | None, task: str | None) -> str:
-    """The team a request is about: given, the team of a task (lite mode), or the active team."""
     if task and not team:
         return (await task_of(task))[0]
     return await current_team(team)
@@ -910,26 +810,28 @@ async def team_of(team: str | None, task: str | None) -> str:
 
 @app.post("/local/invites")
 async def create_invite(request: Request):
-    """An invite for an email address (in lite mode for whoever has the link, with an optional note of whom it is
-    for): the team key locked with a one-time secret. The returned link carries the secret after "#"; send it to the
-    invitee yourself. The server never sees the secret."""
     b = await body(request)
     email = str(b.get("email" if not gw.lite else "for") or "").strip()
     email = email if gw.lite else email.lower()
     tid = await team_of(b.get("team"), b.get("task"))
     t = await gw.team(tid)
     version = t["view"]["keyVersion"]
-    iid, secret = e2e.new_id(), os.urandom(e2e.INVITE_SECRET_BYTES)
+    if gw.pin:  # the server's own certificate: the link must carry its pin, so it cannot be short
+        iid, secret = e2e.new_id(), os.urandom(e2e.INVITE_SECRET_BYTES)
+        link = f"{INVITE_PREFIX}{gw.server}/{iid}?pin={gw.pin}#{e2e.b64e(secret)}"
+    else:
+        iid, code = ("".join(secrets.choice(local.INVITE_ALPHABET) for _ in range(n)) for n in (6, 10))
+        secret = await asyncio.to_thread(e2e.short_invite_key, iid, code)
+        link = f"{gw.server}/{iid}{code}"
     locked = e2e.lock(secret, {"team": tid, "version": version, "key": e2e.b64e(t["keys"][version])})
     seal = gw.enc(tid, email, "invite", iid, "email")
     signature = gw.device.sign("invite", {"team": tid, "invite": iid, "emailSeal": seal, "keyVersion": version,
                                           "by": gw.device.id})
-    # The server only hashes the email to match the invitee's account; it keeps the sealed copy for the team.
     inv = await gw.post(f"/api/teams/{tid}/invites", {
         "id": iid, "email": None if gw.lite else email, "emailSeal": seal, "locked": locked, "keyVersion": version,
         "signature": signature})
     broadcast("update")
-    return {"link": f"{INVITE_PREFIX}{gw.server}/{iid}#{e2e.b64e(secret)}", "email": email,
+    return {"link": link, "email": email,
             "expiresAt": inv["expiresAt"]}
 
 
@@ -943,20 +845,28 @@ async def cancel_invite(iid: str, team: str | None = None, task: str | None = No
 
 @app.post("/local/join")
 async def join(request: Request):
-    """Join a team with an invite link: unlock the team key with the link's secret, check the team's history and the
-    inviter's signature, keep the keys in the keychain, stamp this device and confirm."""
     link = str((await body(request)).get("link", "")).strip()
-    rest = link.removeprefix(INVITE_PREFIX) if link.startswith(INVITE_PREFIX) else ""
-    target, _, secret_text = rest.partition("#")
-    server, _, iid = target.rpartition("/")
+    short = local.short_invite(link)
+    if short:
+        server, iid, secret_text = short
+        pin = None
+    else:
+        rest = link.removeprefix(INVITE_PREFIX) if link.startswith(INVITE_PREFIX) else ""
+        target, _, secret_text = rest.partition("#")
+        target, pin = local.split_pin(target)
+        server, _, iid = target.rpartition("/")
     if not (server and iid and secret_text):
-        fail(400, f"not an invite link (they look like {INVITE_PREFIX}https://server/id#secret)")
+        fail(400, "not an invite link (they look like https://server/k7qx2m4pa9wz3hfn, or "
+                  f"{INVITE_PREFIX}https://server/id?pin=…#secret)")
     if server.rstrip("/") != gw.server:
         fail(400, f"this invite is for the collab server {server}, but this laptop uses {gw.server}")
+    if pin and pin != gw.pin:
+        fail(400, f"this invite names another certificate for {server} than the one this laptop trusts; if the "
+                  f"server made a new one, run {local.CLI} setup with this invite link")
     me = gw.me
     inv = await gw.get(f"/api/invites/{urllib.parse.quote(iid)}")
     try:
-        secret = e2e.b64d(secret_text)
+        secret = await asyncio.to_thread(e2e.short_invite_key, iid, secret_text) if short else e2e.b64d(secret_text)
         payload = e2e.unlock(secret, inv["locked"])
     except e2e.DecryptError as e:
         fail(400, str(e))
@@ -991,7 +901,6 @@ async def join(request: Request):
 
 @app.post("/local/admins")
 async def set_admin(request: Request):
-    """An admin makes a member admin, or takes the role away (admin: false)."""
     b = await body(request)
     tid = await team_of(b.get("team"), b.get("task"))
     await gw.post(f"/api/teams/{tid}/admins", {"user": str(b.get("user", "")), "admin": bool(b.get("admin"))})
@@ -1001,7 +910,6 @@ async def set_admin(request: Request):
 
 
 def forget_team(tid: str) -> None:
-    """This laptop is no longer in the team: drop its keys and what was kept of it."""
     for kept in (gw.teams, gw.states, gw.opened):
         kept.pop(tid, None)
     gw.keychain.delete(f"team:{tid}")
@@ -1011,7 +919,6 @@ def forget_team(tid: str) -> None:
 
 @app.post("/local/leave")
 async def leave_team(request: Request):
-    """Leave the team. A teammate's gateway then makes a new team key without this member's devices."""
     b = await body(request)
     tid = await team_of(b.get("team"), b.get("task"))
     await gw.post(f"/api/teams/{tid}/leave")
@@ -1022,7 +929,6 @@ async def leave_team(request: Request):
 
 @app.post("/local/team/delete")
 async def delete_team(request: Request):
-    """An admin deletes the team and everything in it."""
     b = await body(request)
     tid = await team_of(b.get("team"), b.get("task"))
     await gw.api("DELETE", f"/api/teams/{tid}")
@@ -1033,7 +939,6 @@ async def delete_team(request: Request):
 
 @app.post("/local/account/delete")
 async def delete_account():
-    """Delete this account on the server (see the server's /api/me/delete) and this laptop's keys of it."""
     tids = await team_ids()
     await gw.post("/api/me/delete")
     for tid in tids:
@@ -1045,9 +950,6 @@ async def delete_account():
 
 
 async def complete_departures(tid: str) -> None:
-    """Members who left or deleted their account keep the team key until a teammate makes a new one without their
-    devices: the first gateway online that sees it does. Devices that fail the checks can only be removed by an
-    admin, so others leave those to an admin's gateway."""
     if tid in gw.departures:
         return
     gw.departures.add(tid)
@@ -1065,17 +967,12 @@ async def complete_departures(tid: str) -> None:
 
 @app.post("/local/remove")
 async def remove(request: Request):
-    """Remove a member (all their devices) or one device."""
     b = await body(request)
     tid = await team_of(b.get("team"), b.get("task"))
     return await remove_devices(tid, user=b.get("user"), device=b.get("device"))
 
 
 async def remove_devices(tid: str, user: str | None = None, device: str | None = None, departed: bool = False) -> dict:
-    """A new team key for the remaining checked devices, sealed to the public keys checked from the team's history
-    (never to keys the server just sent), signed by this device. Devices the server shows that fail the checks are
-    removed with it. departed: remove the devices of everyone who is no longer a member. Retried from the newest state
-    when the team changed meanwhile."""
     for attempt in range(ROTATE_ATTEMPTS):
         gw.teams.pop(tid, None)
         t = await gw.team(tid)
@@ -1109,19 +1006,13 @@ async def remove_devices(tid: str, user: str | None = None, device: str | None =
         return {"removed": sorted(removed), "keyVersion": new}
 
 
-# ---------- the plaintext API (same routes as the UI uses) ----------
-
-
 def task_out(tid: str, t: dict) -> dict:
-    """A task decrypted, with every author the server names checked against the signature of what they wrote. What
-    fails shows as unreadable and is reported as a problem; agents without their owner's signed assignment are left
-    out; a removed message (one a later message names as the one before it) is reported."""
     g = gw
     j = ticket_of(tid, t)
     out = {k: t[k] for k in ("id", "team", "members", "createdAt", "updatedAt")}
     out["jira"] = ({k: j.get(k) for k in ("key", "url", "summary", "description", "status", "done")}
                    | {"assignee": g.member_of(tid, j.get("assignee"))} if j else None)
-    if t.get("details"):  # lite mode: written by the task's creator
+    if t.get("details"):
         d = g.dec_json(tid, t["details"], "task", t["id"], "details", {}, t["createdBy"]) or {}
         out["name"], out["description"] = d.get("name") or UNREADABLE, d.get("description", "")
         out["createdBy"] = g.name(tid, t["createdBy"])
@@ -1134,7 +1025,7 @@ def task_out(tid: str, t: dict) -> dict:
     proofs = t.get("proofs") or {}
     out["agents"] = [a for a in t["agents"] if a in proofs and g.session_owner.get(a) and g.unseal(
         tid, proofs[a], "agent", f"{t['id']}:{a}", "assign", g.session_owner[a])]
-    def jira_author(x: dict) -> str:  # a team member's name, or the Jira display name of someone outside the team
+    def jira_author(x: dict) -> str:
         member = g.member_of(tid, x["author"])
         return g.name(tid, member) if member else x["authorName"]
 
@@ -1143,8 +1034,6 @@ def task_out(tid: str, t: dict) -> dict:
     entries = opened(tid, t["chat"]["entries"], "chat", "by")
     me, read = gw.me["id"], t["chat"]["read"]
     offset = max(0, len(entries) - CHAT_PAGE)
-    # entries: the latest page; offset: the position of its first entry; unread: messages of others (and of AIs)
-    # after the ones this member has read.
     out["chat"] = {"entries": entries[offset:], "offset": offset, "total": len(entries), "read": read,
                    "unread": sum(1 for e in entries[read.get(me, 0):] if e["by"] != me or e["ai"])}
     out["archived"] = bool(t.get("archivedAt"))
@@ -1153,7 +1042,6 @@ def task_out(tid: str, t: dict) -> dict:
 
 
 def opened(tid: str, items: list[dict], kind: str, author_field: str, time_field: str = "at") -> list[dict]:
-    """Chat entries with their text decrypted and checked; the time shown is the signed one."""
     ids = {x["id"] for x in items}
     out = []
     for x in items:
@@ -1170,7 +1058,6 @@ def opened(tid: str, items: list[dict], kind: str, author_field: str, time_field
 
 
 def code_out(tid: str, sid: str, owner: str, context: dict | None) -> dict | None:
-    """A conversation's context info with its code snapshot (commit, ref, remote) decrypted."""
     if not context:
         return context
     code = gw.dec_json(tid, context.get("code"), "context", sid, "code", {}, owner) or {}
@@ -1187,10 +1074,8 @@ def session_out(tid: str, s: dict) -> dict:
 
 
 def notification_out(tid: str, n: dict) -> dict:
-    """A notification's text: only what a device of the team signed, never text from the server."""
     text, many = UNREADABLE, None
     if n.get("notice"):
-        # Jira's notices come from whichever member's gateway saw the change in Jira: any device of the team.
         author = None if n["actor"] == "jira" else n["actor"].removeprefix("ai:")
         x = gw.dec_json(tid, n["notice"], "notice", n["kind"], n.get("task") or "", {}, author)
         text, many = x.get("text") or UNREADABLE, x.get("many")
@@ -1200,7 +1085,6 @@ def notification_out(tid: str, n: dict) -> dict:
 
 
 def merge_entries(kept: list[dict], changed: list[dict]) -> list[dict]:
-    """A task's chat entries with the changed ones from the server: replaced in place, or added at the end."""
     out = list(kept)
     at = {e["id"]: i for i, e in enumerate(out)}
     for e in changed:
@@ -1226,22 +1110,19 @@ def strings(value) -> set[str]:
 
 
 async def server_state(tid: str) -> dict:
-    """The team's state on the server ({team, me, seen, rev, tasks, sessions, notifications, jira}), with its team
-    checked. The server sends only the tasks, chat entries and notifications changed since this gateway's last
-    request; they are merged into what it kept (everything again when the server sends everything)."""
     while True:
         kept = gw.states.get(tid)
         s = await gw.get(f"/api/teams/{tid}/state", params={"since": kept["rev"] if kept else 0})
         await gw.team(tid, s["team"])
-        kept = gw.states.get(tid)  # another request may have merged or cleared it meanwhile
+        kept = gw.states.get(tid)
         if s["since"] == 0 or (kept and kept["rev"] >= s["since"]):
             break
-        gw.states.pop(tid, None)  # changes to a state no longer kept: ask for all of it
+        gw.states.pop(tid, None)
     if s["since"] == 0:
         kept = {"rev": 0, "tasks": {}, "notifications": {}}
     for x in s["tasks"]:
         old = kept["tasks"].get(x["id"])
-        if old and old["rev"] > x["rev"]:  # an older answer than what is kept
+        if old and old["rev"] > x["rev"]:
             continue
         entries = merge_entries(old["chat"]["entries"] if old else [], x["chat"]["entries"])
         kept["tasks"][x["id"]] = {**x, "chat": {**x["chat"], "entries": entries}}
@@ -1263,7 +1144,6 @@ async def server_state(tid: str) -> dict:
 
 @app.get("/api/state")
 async def state(team: str | None = None):
-    """The team's data, decrypted and checked, for the UI and the MCP servers. warnings: what failed the checks."""
     found = problems.set([])
     try:
         return await team_state(team)
@@ -1272,9 +1152,8 @@ async def state(team: str | None = None):
 
 
 async def team_state(team: str | None) -> dict:
-    """One team's data; in lite mode without team, the data of all of them together (every task is a team)."""
     me = gw.me
-    await push_presence()  # a conversation that ended without its SessionEnd hook stops showing as open
+    await push_presence()
     ids = await team_ids()
     if gw.lite and not team:
         return await all_tasks_state(ids)
@@ -1295,11 +1174,9 @@ async def team_state(team: str | None) -> dict:
 
 
 async def team_data(tid: str) -> dict:
-    """A team's data, decrypted and checked: {team, users, seen, tasks, sessions, notifications, jira}."""
     s = await server_state(tid)
     t = gw.teams[tid]
     sessions = {sid: session_out(tid, x) for sid, x in s["sessions"].items()}
-    # Membership changes come from this laptop's own check of the team, not from the server.
     notices = [n for n in s["notifications"] if n["kind"] not in ("team", "device")]
     v = t["view"]
     return {
@@ -1314,8 +1191,6 @@ async def team_data(tid: str) -> dict:
 
 
 async def all_tasks_state(ids: list[str]) -> dict:
-    """Lite mode: the tasks of all this developer's teams (one each) as one state. A team that fails its checks is
-    left out and reported as a warning."""
     me = gw.me
     out = {"me": me, "device": gw.device.id, "lite": True, "cli": local.CLI, "team": None, "teams": [],
            "users": {me["id"]: me}, "seen": [], "tasks": [], "sessions": {}, "notifications": [],
@@ -1336,7 +1211,6 @@ async def all_tasks_state(ids: list[str]) -> dict:
 
 
 async def task_of(tid_task: str) -> tuple[str, dict]:
-    """The team id and current (server) record of a task."""
     tid = gw.task_team.get(tid_task)
     candidates = [tid] if tid else await team_ids()
     for team in candidates:
@@ -1357,7 +1231,6 @@ def task_name(tid: str, t: dict) -> str:
 
 @app.post("/api/notifications/read")
 async def read_notifications(team: str | None = None):
-    """Mark the notifications of the team read; in lite mode without team, of every task."""
     tids = await team_ids() if gw.lite and not team else [await current_team(team)]
     for tid in tids:
         await gw.post("/api/notifications/read", {"team": tid})
@@ -1401,7 +1274,6 @@ async def assign_agent(task: str, request: Request):
 
 @app.post("/api/tasks/{task}/files")
 async def put_file(task: str, name: str, request: Request):
-    """The body is the file; it is attached to the task's Jira ticket with this developer's Jira token."""
     tid, j, cfg = await task_ticket(task)
     name = name.strip()
     if not name:
@@ -1414,13 +1286,12 @@ async def put_file(task: str, name: str, request: Request):
                          headers={"X-Atlassian-Token": "no-check"}, files={"file": (name, await request.body(), ftype)})
     except JiraError as e:
         fail(400, f"cannot attach {name} to {j['key']} in Jira: {e}")
-    await poll_jira(tid)  # uploads the ticket with its new attachment
+    await poll_jira(tid)
     return attachment_file(out[0]) if out else {}
 
 
 @app.post("/api/tasks/{task}/comments")
 async def add_comment(task: str, request: Request):
-    """A comment on the task's Jira ticket, posted with this developer's Jira token."""
     text = str((await body(request)).get("text", "")).strip()
     if not text:
         fail(400, "text is required")
@@ -1435,7 +1306,6 @@ async def add_comment(task: str, request: Request):
 
 @app.get("/api/tasks/{task}/file")
 async def get_file_by_name(task: str, name: str):
-    """A task file read from Jira (for agents); the newest of the files with this name."""
     tid, t = await task_of(task)
     named = [f for f in task_out(tid, t)["files"].values() if f["name"] == name]
     if not named:
@@ -1474,8 +1344,6 @@ async def post_chat(task: str, request: Request):
 
 @app.get("/api/tasks/{task}/chat")
 async def chat_page(task: str, before: int | None = None):
-    """A page of a task's chat: the CHAT_PAGE messages before position before (the latest ones without it).
-    offset: the position of the first one; warnings: what failed the checks."""
     found = problems.set([])
     try:
         tid, t = await task_of(task)
@@ -1496,9 +1364,6 @@ async def read_chat(task: str):
     return out
 
 
-# ----- conversations -----
-
-
 @app.post("/api/sessions")
 async def share_session(request: Request):
     b = await body(request)
@@ -1511,7 +1376,7 @@ async def share_session(request: Request):
         "id": sid, "team": tid, "name": gw.enc(tid, name, "session", sid, "name"),
         "folder": gw.enc(tid, b["folder"], "session", sid, "folder") if b.get("folder") else None,
         "notice": gw.notice(tid, "agent", None, f"{gw.me['name']} shared agent {name}")})
-    await push_presence(again=True)  # the server counts only registered conversations as open
+    await push_presence(again=True)
     in_background(sync_session(sid))
     broadcast("update")
     return session_out(tid, out)
@@ -1536,8 +1401,6 @@ async def unshare(sid: str):
 
 @app.post("/api/sessions/link")
 async def link(request: Request):
-    """Share a conversation to the task of a Jira ticket (key), e.g. from the session start hook or set_ticket; in
-    lite mode to a task (task: its id or name), e.g. from set_task."""
     b = await body(request)
     if gw.lite:
         return await link_to_task(str(b["id"]), await find_task(str(b.get("task") or "")), b.get("name"),
@@ -1548,7 +1411,7 @@ async def link(request: Request):
 async def link_conversation(sid: str, key: str, name: str | None, folder: str | None) -> dict:
     key = key.strip().upper()
     found = await find_ticket(key)
-    if not found:  # a ticket created moments ago: look in Jira now
+    if not found:
         await poll_jira()
         found = await find_ticket(key)
     if not found:
@@ -1558,13 +1421,11 @@ async def link_conversation(sid: str, key: str, name: str | None, folder: str | 
 
 
 async def link_to_task(sid: str, task: dict, name: str | None, folder: str | None) -> dict:
-    """Lite mode: share a conversation to one of this developer's tasks (as task_out gives it)."""
     out = await link_task(sid, task["team"], task["id"], str(name or task["name"]), folder, task["name"])
     return {**out, "key": task["name"]}
 
 
 async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None, shown: str) -> dict:
-    """Share a conversation to a task. shown: the task as the notice names it."""
     out = await gw.post("/api/sessions/link", {
         "id": sid, "task": task, "name": gw.enc(tid, name, "session", sid, "name"),
         "proof": gw.enc(tid, "assigned", "agent", f"{task}:{sid}", "assign"),
@@ -1572,22 +1433,19 @@ async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None
         "notice": gw.notice(tid, "agent", task, f"{gw.me['name']}'s agent {name} works on {shown}")})
     gw.session_team[sid] = tid
     remember_session(sid, linked=True)
-    await push_presence(again=True)  # the server counts only registered conversations as open
+    await push_presence(again=True)
     in_background(sync_session(sid))
     broadcast("update")
     return {**out, "name": name, "url": f"http://127.0.0.1:{gw.port}/?task={task}"}
 
 
 async def my_tasks() -> list[dict]:
-    """Lite mode: the tasks this developer is in and not archived, oldest first (the order the prompt offers them
-    in)."""
     me = gw.me["id"]
     tasks = (await team_state(None))["tasks"]
     return sorted([t for t in tasks if me in t["members"] and not t["archived"]], key=lambda t: (t["createdAt"], t["id"]))
 
 
 async def find_task(value: str) -> dict:
-    """Lite mode: one of this developer's tasks by its id or its name (case does not matter)."""
     value = value.strip()
     tasks = await my_tasks()
     found = [t for t in tasks if t["id"] == value] or [t for t in tasks if t["name"].lower() == value.lower()]
@@ -1598,14 +1456,12 @@ async def find_task(value: str) -> dict:
     return found[0]
 
 
-# The first prompt of a collab conversation waits until the developer links it to a Jira ticket or says it has none.
 NO_TICKET = {"no ticket", "no-ticket", "no task", "no-task", "none"}
 LINK_FIRST = ("collab: link this conversation to a Jira ticket first. Reply with its key (e.g. PROJ-123), or "
               "\"no ticket\" to continue without sharing.")
 
 
 async def my_open_tickets() -> list[str]:
-    """The not done tickets assigned to this developer, as "KEY summary", to offer when asking for one."""
     out = []
     for tid in await team_ids():
         for t in (await team_state(tid))["tasks"]:
@@ -1617,9 +1473,6 @@ async def my_open_tickets() -> list[str]:
 
 @app.post("/local/prompt")
 async def prompt_gate(request: Request):
-    """From the UserPromptSubmit hook of a conversation started with collab: whether its prompt may reach Claude.
-    Until the conversation is linked to a ticket or the developer said it has none, every prompt is held: a ticket
-    key links it, "no ticket" lets it go on unshared. The prompts that decide are not sent to Claude."""
     b = await body(request)
     sid, text = str(b.get("session", "")), str(b.get("prompt", "")).strip()
     info = gw.local_sessions.get(sid) or {}
@@ -1631,7 +1484,7 @@ async def prompt_gate(request: Request):
             remember_session(sid, linked=True)
             return {"block": False}
     except HTTPException as e:
-        if e.status_code != 404:  # 404: not registered, so not linked
+        if e.status_code != 404:
             raise
     if text.lower() in NO_TICKET:
         remember_session(sid, noTicket=True)
@@ -1655,7 +1508,6 @@ LINK_TASK_FIRST = "collab: link this conversation to a task first."
 
 
 async def lite_prompt_gate(sid: str, text: str, b: dict) -> dict:
-    """Lite mode: the developer answers with the name of one of their tasks (case does not matter)."""
     tasks = await my_tasks()
     named = [t for t in tasks if t["name"].lower() == text.lower()]
     if len(named) > 1:
@@ -1693,8 +1545,6 @@ async def pause(sid: str, request: Request):
 
 @app.get("/api/sessions/{sid}/context/status")
 async def context_status(sid: str):
-    """For the sync. Publishing is also paused when all the conversation's tickets are done, which only the team's
-    gateways can tell."""
     info = await gw.get(f"/api/sessions/{sid}/context/status")
     if info.get("shared") and not info.get("paused") and info.get("tasks"):
         tid = info["team"]
@@ -1706,7 +1556,6 @@ async def context_status(sid: str):
 
 @app.post("/api/sessions/{sid}/context")
 async def append_context(sid: str, request: Request):
-    """A chunk of the conversation from the sync, encrypted with its place in the transcript as associated data."""
     b = await body(request)
     tid = await session_team(sid)
     data = str(b.get("data", ""))
@@ -1721,9 +1570,6 @@ async def append_context(sid: str, request: Request):
 
 @app.get("/api/sessions/{sid}/context")
 async def get_context(sid: str, since: int = 0, after: int = 0):
-    """A conversation's context from chunk `since`, which must start at transcript offset `after` (the lastEnd of the
-    previous load): its records decrypted, checked as written by the conversation's owner, and joined. The chunks
-    must follow each other without a gap."""
     s = await gw.get(f"/api/sessions/{sid}/context", params={"since": since})
     tid = s["team"]
     gw.session_team[sid] = tid
@@ -1741,33 +1587,44 @@ async def get_context(sid: str, since: int = 0, after: int = 0):
     return {**info, "data": "".join(parts), "lastEnd": end}
 
 
-# ----- Ask AI -----
-#
-# A question asked with Ask AI (in a task's chat, or with the ask_task tool) is answered here, on the asker's laptop:
-# a fresh, read-only Claude run (fresh.py) gets what the task's agents published and the task's chat, decrypted by
-# this gateway. No Claude Code conversation needs to be open.
-
-
 def remember_session(sid: str, **info) -> None:
-    """What this laptop knows of one of its Claude Code conversations (from the plugin's hooks): its transcript, project
-    folder, Claude config dir and process. Kept in the settings, so it is known again after a restart."""
     known = gw.local_sessions.setdefault(sid, {})
     if {k: known.get(k) for k in info} != info:
         known.update(info)
         save_settings(localSessions=gw.local_sessions)
 
 
-async def run_place(state: dict, t: dict) -> tuple[Path | None, str | None]:
-    """Where a fresh run works, and with which Claude login: the project folder of one of this developer's
-    conversations on this laptop (its agents in the task first), which must be a git clone to read the snapshots."""
+def run_config(state: dict, t: dict) -> str | None:
+    """The Claude config folder of this developer's own agents in the task, else of any of their agents."""
     me = gw.me["id"]
     order = [sid for sid in t["agents"] if state["sessions"].get(sid, {}).get("owner") == me]
     order += [sid for sid in gw.local_sessions if sid not in order]
-    for sid in order:
-        info = gw.local_sessions.get(sid) or {}
-        if info.get("project") and await fresh.is_repository(Path(info["project"])):
-            return Path(info["project"]), info.get("configDir")
-    return None, next((i["configDir"] for i in gw.local_sessions.values() if i.get("configDir")), None)
+    return next((gw.local_sessions[sid]["configDir"] for sid in order
+                 if (gw.local_sessions.get(sid) or {}).get("configDir")), None)
+
+
+ask_cache: dict[str, dict] = {}
+
+
+async def cached_context(sid: str) -> dict:
+    # Ask AI reads every agent's context on each question: keep what was read and fetch only the new chunks
+    known = ask_cache.get(sid)
+    if known:
+        try:
+            r = await get_context(sid, since=known["chunks"], after=known["lastEnd"])
+            if r["generation"] == known["generation"] and r["chunks"] >= known["chunks"]:
+                ask_cache[sid] = {**r, "data": known["data"] + r["data"]}
+                return ask_cache[sid]
+        except HTTPException as e:
+            if e.status_code != 409:
+                ask_cache.pop(sid, None)
+                raise
+    try:
+        ask_cache[sid] = await get_context(sid)
+    except HTTPException:
+        ask_cache.pop(sid, None)
+        raise
+    return ask_cache[sid]
 
 
 async def ask(tid: str, task: str, question: str, asker: str) -> str:
@@ -1775,25 +1632,30 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
     t = next((x for x in s["tasks"] if x["id"] == task), None)
     if not t or gw.me["id"] not in t["members"]:
         fail(403, "join the task first")
-    cwd, config_dir = await run_place(s, t)
-    agents = []
-    for sid in t["agents"]:
-        if sid in s["sessions"]:
-            try:
-                ctx = await get_context(sid)
-            except HTTPException:
-                ctx = None
-            agents.append(await fresh.agent_material(s, sid, ctx, cwd))
+    config_dir = run_config(s, t)
+    mine = [sid for sid in t["agents"] if s["sessions"].get(sid, {}).get("owner") == gw.me["id"]]
+    folders = [gw.local_sessions[sid]["project"] for sid in mine + list(gw.local_sessions)
+               if (gw.local_sessions.get(sid) or {}).get("project")]
+    repos = fresh.Repos([Path(f) for f in dict.fromkeys(folders)], local.STATE / "clones")
+
+    async def material(sid: str) -> str:
+        try:
+            ctx = await cached_context(sid)
+        except HTTPException:
+            ctx = None
+        return await fresh.agent_material(s, sid, ctx, repos, share)
+
+    present = [sid for sid in t["agents"] if sid in s["sessions"]]
+    share = fresh.agent_share(len(present))
+    agents = list(await asyncio.gather(*(material(sid) for sid in present)))
     prompt = (f"{fresh.ASK_PROMPT}\n\nQUESTION (asked by {asker})\n{question}\n\n## Task\n{fresh.task_text(t)}\n\n"
               f"## Agents\n\n" + ("\n\n".join(agents) or "(none)") + f"\n\n## Chat\n{fresh.chat_text(t, s)}")
-    if cwd is not None:
-        return await fresh.run_claude(prompt, cwd, config_dir)
-    with tempfile.TemporaryDirectory(prefix="collab-ask-") as empty:  # no project here: nothing to read but the prompt
-        return await fresh.run_claude(prompt, Path(empty), config_dir)
+    with tempfile.TemporaryDirectory(prefix="collab-ask-") as empty:
+        repos.link(Path(empty))
+        return await fresh.run_claude(prompt, Path(empty), config_dir, list(repos.used()))
 
 
 async def answer_in_chat(task: str, eid: str, question: str) -> None:
-    """Answer a question asked in a task's chat with Ask AI, and post the answer (or why it failed) in the chat."""
     if eid in gw.asking:
         return
     gw.asking.add(eid)
@@ -1821,7 +1683,6 @@ async def answer_in_chat(task: str, eid: str, question: str) -> None:
 
 
 async def resume_asks() -> None:
-    """Questions this device asked that have no answer yet (the gateway stopped while running them): run them now."""
     me = gw.me["id"]
     for tid in await team_ids():
         for t in (await server_state(tid))["tasks"]:
@@ -1831,8 +1692,6 @@ async def resume_asks() -> None:
 
 
 async def sync_session(sid: str, last_message: str | None = None) -> None:
-    """Sync one of this laptop's conversations (sync.py: nothing happens while it is not shared). Runs in a thread:
-    reading the transcript and the git snapshot block; its requests come back to this gateway."""
     info = gw.local_sessions.get(sid)
     if not info or not gw.session:
         return
@@ -1840,7 +1699,7 @@ async def sync_session(sid: str, last_message: str | None = None) -> None:
 
     def work() -> None:
         transcript = Path(info["transcript"])
-        if last_message:  # at Stop the transcript may not contain the final answer yet
+        if last_message:
             sync.wait_for_final_message(transcript, last_message)
         sync.run_locked(sync.Sync(user, sid, transcript, Path(info["project"])))
 
@@ -1854,14 +1713,13 @@ def sync_all() -> None:
 
 @app.post("/local/sync")
 async def hook_event(request: Request):
-    """From the plugin's hooks: one of this laptop's conversations changed, started or ended."""
     b = await body(request)
     sid = str(b.get("session", ""))
     if not sid or not all(ch.isalnum() or ch in "-_" for ch in sid) or not b.get("transcript"):
         fail(400, "session and transcript are required")
     reported = {"project": b.get("project"), "configDir": b.get("configDir"), "pid": b.get("pid")}
     remember_session(sid, transcript=str(b["transcript"]), open=b.get("event") != "SessionEnd",
-                     **{k: v for k, v in reported.items() if v})  # what a hook did not report stays known
+                     **{k: v for k, v in reported.items() if v})
     await push_presence()
     in_background(sync_session(sid, b.get("lastMessage") if b.get("event") == "Stop" else None))
     return {"ok": True, "noTicket": bool(gw.local_sessions[sid].get("noTicket"))}
@@ -1875,7 +1733,6 @@ def in_background(coro) -> None:
 
 @app.post("/api/tasks/{task}/ask")
 async def ask_task(task: str, request: Request):
-    """The ask_task tool: a question about the task answered by a fresh run, returned (not posted in the chat)."""
     question = str((await body(request)).get("question", "")).strip()
     if not question:
         fail(400, "question is required")
@@ -1886,17 +1743,10 @@ async def ask_task(task: str, request: Request):
         fail(502, str(e))
 
 
-# ----- Jira -----
-#
-# The server never reaches Jira. This gateway polls the tickets of its teams with this developer's own Jira API token
-# (kept in the OS keychain), encrypts each ticket with the team key and uploads it; the server keeps the upload with
-# the newest Jira update time. Task links in tickets, attachments and comments also go from here to Jira directly.
-
-
 class JiraError(Exception):
     def __init__(self, text: str, status: int | None = None):
         super().__init__(text)
-        self.status = status  # Jira's HTTP status, when Jira answered
+        self.status = status
 
 
 def jira_token() -> str | None:
@@ -1906,7 +1756,6 @@ def jira_token() -> str | None:
 
 async def jira(method: str, site: str, path: str, token: str | None = None, headers: dict | None = None,
                timeout: float = 30, raw: bool = False, **kwargs):
-    """A Jira REST call on the team's site as this developer (their email and Jira API token)."""
     token = token or jira_token()
     if not token:
         raise JiraError("no Jira API token on this laptop: add yours in the UI under Jira")
@@ -1930,7 +1779,6 @@ async def jira(method: str, site: str, path: str, token: str | None = None, head
 
 
 def adf_text(node) -> str:
-    """Plain text of an Atlassian Document Format value (descriptions, comments), one line per block."""
     if not isinstance(node, dict):
         return ""
     if node.get("type") == "text":
@@ -1945,7 +1793,6 @@ def adf_text(node) -> str:
 
 
 def adf_doc(text: str) -> dict:
-    """An Atlassian Document Format value of plain text, one paragraph per line."""
     return {"type": "doc", "version": 1, "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": line}] if line else []}
         for line in text.split("\n")]}
@@ -1956,7 +1803,6 @@ def jira_time(value: str | None) -> float:
 
 
 def attachment_file(a: dict) -> dict:
-    """A task file from a Jira attachment: it stays in Jira, and url is where Jira serves it."""
     name = a["filename"]
     author = a.get("author") or {}
     return {"id": str(a["id"]), "name": name, "size": a.get("size", 0),
@@ -1973,7 +1819,6 @@ def comment_entry(c: dict) -> dict:
 
 
 async def ticket_comments(site: str, key: str, field: dict) -> list[dict]:
-    """All comments of a ticket, oldest first: the ones the search returned, or every page when it returned part."""
     comments = field.get("comments") or []
     while len(comments) < field.get("total", 0):
         page_ = await jira("GET", site, f"/rest/api/3/issue/{key}/comment",
@@ -1985,12 +1830,10 @@ async def ticket_comments(site: str, key: str, field: dict) -> list[dict]:
 
 
 def jira_config(tid: str, value) -> dict | None:
-    """The team's Jira connection {site, jql}, decrypted."""
     return gw.dec_json(tid, value, "team", tid, "jira") if value else None
 
 
 def ticket_of(tid: str, t: dict) -> dict | None:
-    """A task's ticket, decrypted; it must carry the Jira update time the server keeps readable."""
     if not t.get("jira"):
         return None
     j = gw.dec_json(tid, t["jira"], "ticket", t["id"], "jira")
@@ -2000,12 +1843,10 @@ def ticket_of(tid: str, t: dict) -> dict | None:
 
 
 def ticket_task_id(tid: str, site: str, issue: str) -> str:
-    """The task id of a Jira ticket: every member's gateway makes the same one; only the team can tell its ticket."""
     return e2e.keyed_id(gw.keys(tid)[0][1], f"{site}|{issue}")
 
 
 async def poll_jira(only: str | None = None) -> None:
-    """Poll the Jira tickets of this developer's teams (or one team) and upload what changed."""
     if not gw.session or not jira_token():
         return
     for tid in [only] if only else await team_ids():
@@ -2025,9 +1866,9 @@ async def poll_team(tid: str) -> None:
     known = {t["id"]: t for t in s["tasks"]}
     members = s["team"]["members"]
     started = time.time()
-    last = gw.jira_polled.get(tid)  # (connection, time) of this gateway's last complete poll of the team
+    last = gw.jira_polled.get(tid)
     jql = cfg["jql"]
-    if last and last[0] == (cfg["site"], cfg["jql"]):  # relative minutes avoid time zone differences; overlap is harmless
+    if last and last[0] == (cfg["site"], cfg["jql"]):
         jql = f"({jql}) AND updated >= -{int((started - last[1]) // 60) + 2}m"
     body_ = {"jql": jql, "maxResults": 100,
              "fields": ["summary", "description", "status", "assignee", "creator", "attachment", "comment", "updated"]}
@@ -2049,14 +1890,8 @@ async def poll_team(tid: str) -> None:
 
 
 async def check_query(tid: str, cfg: dict, members: list[str]) -> bool:
-    """Check the team's whole query in Jira: archive the tasks whose tickets were deleted or no longer match, restore
-    archived ones that match again, and upload matching tickets the team has no task for.
-
-    Jira answers only with what this member may see, and "not found" both for a deleted ticket and for one they may
-    not see. So a member archives a task only on what they can tell themselves (see gone_tickets); a ticket only some
-    members may see is archived by none of the others. Restoring needs no care: a ticket that matches is there."""
-    known = {t["id"]: t for t in (await server_state(tid))["tasks"]}  # with what this poll just uploaded
-    matching: dict[str, str] = {}  # task id -> Jira issue id
+    known = {t["id"]: t for t in (await server_state(tid))["tasks"]}
+    matching: dict[str, str] = {}
     body_ = {"jql": cfg["jql"], "maxResults": 100, "fields": ["updated"]}
     while True:
         page_ = await jira("POST", cfg["site"], "/rest/api/3/search/jql", json=body_)
@@ -2085,11 +1920,6 @@ async def check_query(tid: str, cfg: dict, members: list[str]) -> bool:
 
 
 async def gone_tickets(tid: str, cfg: dict, candidates: dict[str, dict]) -> list[str]:
-    """Of the tasks whose tickets are not in this member's results of the query, those this member can tell are gone:
-    - the ticket opens for them but is not in their results: it no longer matches the query;
-    - Jira says "not found" for a ticket their own previous check found: it was deleted.
-    "Not found" for a ticket they never found may only mean they may not see it: left to the members who can. A
-    query that depends on who runs it (currentUser()) gives each member other results: nothing is archived with it."""
     if not candidates or "currentuser(" in cfg["jql"].replace(" ", "").lower():
         return []
     seen_before = set(settings().get("jiraSeen", {}).get(tid, []))
@@ -2100,15 +1930,14 @@ async def gone_tickets(tid: str, cfg: dict, candidates: dict[str, dict]) -> list
             continue
         try:
             await jira("GET", cfg["site"], f"/rest/api/3/issue/{urllib.parse.quote(key)}", params={"fields": "id"})
-            gone.append(task)  # it opens: it no longer matches
+            gone.append(task)
         except JiraError as e:
             if e.status == 404 and task in seen_before:
-                gone.append(task)  # this member found it before: deleted
+                gone.append(task)
     return gone
 
 
 async def upload_ticket(tid: str, cfg: dict, issue: dict, known: dict, members: list[str]) -> bool:
-    """Upload a ticket that is newer than the server's copy, with the notifications for what changed in it."""
     site, key, f = cfg["site"], issue["key"], issue["fields"]
     updated = jira_time(f.get("updated"))
     task = ticket_task_id(tid, site, str(issue["id"]))
@@ -2129,7 +1958,6 @@ async def upload_ticket(tid: str, cfg: dict, issue: dict, known: dict, members: 
         "linked": bool(old.get("linked")), "updated": updated,
     }
     if not ticket["linked"]:
-        # The task's link in the ticket's "Web links"; the globalId makes a repeated call update it, not add another.
         try:
             await jira("POST", site, f"/rest/api/3/issue/{key}/remotelink", json={
                 "globalId": f"collab-task-{task}",
@@ -2170,7 +1998,7 @@ async def poll_jira_forever() -> None:
     while True:
         try:
             await poll_jira()
-        except Exception as e:  # polling must go on whatever one round met
+        except Exception as e:
             print(f"collab gateway: Jira poll: {e}", file=sys.stderr, flush=True)
         gw.jira_wake.clear()
         with contextlib.suppress(TimeoutError):
@@ -2178,7 +2006,6 @@ async def poll_jira_forever() -> None:
 
 
 def jira_view(tid: str, value) -> dict:
-    """The team's Jira connection as the UI shows it."""
     cfg = jira_config(tid, value) or {}
     return {"connected": bool(cfg), "site": cfg.get("site"), "jql": cfg.get("jql"), "hasToken": bool(jira_token()),
             "error": gw.jira_errors.get(tid)}
@@ -2196,8 +2023,6 @@ def site_url(value: str) -> str:
 
 @app.post("/api/jira")
 async def save_jira(request: Request):
-    """Save this developer's Jira API token (when given) and the team's Jira connection (when given). The token is
-    checked to belong to the signed-in Atlassian account, and the query is checked with it."""
     full_mode()
     b = await body(request)
     tid = await current_team(b.get("team"))
@@ -2224,7 +2049,6 @@ async def save_jira(request: Request):
 
 
 async def task_ticket(task: str) -> tuple[str, dict, dict]:
-    """The team, decrypted ticket and Jira connection of a task."""
     full_mode()
     tid, t = await task_of(task)
     j = ticket_of(tid, t)
@@ -2236,7 +2060,6 @@ async def task_ticket(task: str) -> tuple[str, dict, dict]:
 
 
 async def find_ticket(key: str) -> tuple[str, str] | None:
-    """The team and task of a Jira ticket key in this developer's teams."""
     for tid in await team_ids():
         s = await server_state(tid)
         for t in s["tasks"]:
@@ -2246,12 +2069,8 @@ async def find_ticket(key: str) -> tuple[str, str] | None:
     return None
 
 
-# ----- events -----
-
-
 @app.get("/api/events")
 async def events():
-    """Live updates for the UI: "update" (reload), and "context" events naming a conversation whose context grew."""
     q: asyncio.Queue = asyncio.Queue()
     gw.locals.add(q)
 
@@ -2267,9 +2086,6 @@ async def events():
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"cache-control": "no-cache"})
 
 
-# ---------- start ----------
-
-
 def main() -> None:
     global gw
     local.private_dir()
@@ -2277,13 +2093,13 @@ def main() -> None:
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        return  # this profile's gateway is already running
+        return
     server = local.server_url()
     if not server:
         sys.exit(f"collab gateway: no server configured; run {local.CLI} setup")
     if not local.secure_url(server):
-        sys.exit("collab gateway: the server address must be https (http only on this machine or a private network): "
-                 f"{server}")
+        sys.exit(f"collab gateway: the server address must be https (http only for localhost); run {local.CLI} setup "
+                 f"again with an invite link: {server}")
     try:
         e2e.require_os_keychain()
     except e2e.KeychainUnavailable as e:
@@ -2292,7 +2108,10 @@ def main() -> None:
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(("127.0.0.1", local.GATEWAY_PORT if local.PROFILE == "default" else 0))
     port = sock.getsockname()[1]
-    gw = Gateway(server, port)
+    try:
+        gw = Gateway(server, port)
+    except local.GatewayError as e:
+        sys.exit(f"collab gateway: {e}")
     local.write_private(local.GATEWAY_FILE, json.dumps({"port": port, "pid": os.getpid(), "startedAt": time.time()}))
 
     @contextlib.asynccontextmanager

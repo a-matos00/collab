@@ -1,11 +1,3 @@
-"""Collab MCP server (stdio), shipped in the collab Claude Code plugin: the collab tools of one Claude Code conversation.
-
-Every tool is a request to this laptop's collab gateway (gateway.py, started when needed), which signs in, encrypts
-what is sent, decrypts what is received and runs Ask AI. This process only knows which conversation it serves (its
-Claude Code session id) and its project folder. It uses only the Python standard library.
-Env: COLLAB_PROFILE (see local.py).
-"""
-
 import json
 import os
 import re
@@ -53,7 +45,6 @@ Tools:
 - pause_sharing / resume_sharing: pause or resume publishing this conversation's context.
 Never reveal secrets such as .env contents, keys or credentials."""
 
-# Every tool that works on a task takes it by its Jira key or by the task id get_tasks gives.
 TASK_ID = {"type": "string", "description": "the task: its Jira ticket key (e.g. PROJ-123) or its task_id from get_tasks"}
 
 TOOLS = [
@@ -138,12 +129,11 @@ TOOLS = [
 ]
 
 
-FULL_ONLY = {"share_file", "read_shared_file", "set_ticket"}  # Jira attachments and tickets
+FULL_ONLY = {"share_file", "read_shared_file", "set_ticket"}
 LITE_ONLY = {"set_task"}
 
 
 def tools() -> list[dict]:
-    """The tools for the server's mode: lite mode has no Jira tickets or attachments."""
     left_out = FULL_ONLY if local.lite() else LITE_ONLY
     return [t for t in TOOLS if t["name"] not in left_out]
 
@@ -164,7 +154,6 @@ def user_name(state: dict, uid: str) -> str:
 
 
 def states() -> tuple[dict, list[dict]]:
-    """The signed-in developer and the decrypted data of every team they are in."""
     status = api("GET", "/local/status")
     if not status["signedIn"]:
         raise ToolError(f"not signed in to collab; run {local.CLI} login in a terminal")
@@ -175,7 +164,6 @@ JIRA_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
 
 
 def task_id(value: str) -> str:
-    """The task id of a tool's task_id argument, which may also be the task's Jira ticket key."""
     value = str(value).strip()
     if local.lite() or not JIRA_KEY.fullmatch(value):
         return value
@@ -231,7 +219,7 @@ def call_tool(name: str, a: dict):
                             "this_conversation": a_id == SESSION} for a_id in t["agents"] if a_id in sessions],
                 "files": sorted(f["name"] for f in t["files"].values()), **warnings(s),
             } for t in s["tasks"] if me["id"] in t["members"]]
-        if local.lite():  # each task is its own space; no Jira tickets or attachments
+        if local.lite():
             out = [{k: v for k, v in x.items() if k not in ("team", "jira", "files")} for x in out]
         return out
     if name == "ask_task":
@@ -304,7 +292,7 @@ def call_tool(name: str, a: dict):
 def handle(req: dict) -> dict | None:
     rid, method, params = req.get("id"), req.get("method"), req.get("params") or {}
     if rid is None:
-        return None  # a notification
+        return None
     if method == "initialize":
         result = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
                   "serverInfo": {"name": "collab", "version": "0.8.0"},
@@ -317,7 +305,7 @@ def handle(req: dict) -> dict | None:
         try:
             out = call_tool(params["name"], params.get("arguments") or {})
             result = {"content": [{"type": "text", "text": out if isinstance(out, str) else json.dumps(out, indent=2)}]}
-        except (ToolError, OSError, KeyError, ValueError) as e:  # tool errors go to Claude, not as protocol errors
+        except (ToolError, OSError, KeyError, ValueError) as e:
             result = {"content": [{"type": "text", "text": str(e)}], "isError": True}
     else:
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}}
