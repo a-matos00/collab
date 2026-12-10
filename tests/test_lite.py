@@ -333,3 +333,72 @@ def test_a_try_out_server_deletes_teams_nobody_uses(lite_world, monkeypatch):
 
     run(scenario())
 
+
+def test_the_whole_lite_flow_from_the_terminal(lite_world, monkeypatch, capsys):
+    """Ana runs the one command in her repository and names a task; Ben runs it with the invite link it printed. Then a
+    plain `claude` anywhere in either repository is linked, with no question and no other command."""
+    import asyncio
+    import os
+    import subprocess as sp
+    import sys
+
+    from collab import launcher
+    import sync
+
+    loop = asyncio.new_event_loop()
+    ana, ben = (loop.run_until_complete(laptop(n, lite_world)) for n in ("Ana", "Ben"))
+    me = [ana]
+
+    def gateway(method, route, body=None, timeout=None):
+        r = loop.run_until_complete(me[0].client.request(method, route, json=body))
+        if r.status_code != 200:
+            raise local.GatewayError(r.text, r.status_code)
+        return r.json()
+
+    for repo in ("ana-repo", "ben-repo"):
+        sp.run(["git", "init", "-q", str(lite_world / repo)], check=True)
+        (lite_world / repo / "src").mkdir()
+    monkeypatch.setattr(launcher, "call", gateway)
+    monkeypatch.setattr(local, "call", gateway)
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setattr(local, "base_url", lambda: "http://127.0.0.1:4100")
+    monkeypatch.setattr(launcher, "interactive", lambda: True)
+    monkeypatch.setattr(launcher, "login", lambda as_step=False: None)
+    monkeypatch.setattr(launcher, "refresh_plugin", lambda: None)
+    monkeypatch.setattr(launcher, "plugin_installed", lambda: True)
+    monkeypatch.setattr(launcher, "open_task_page", lambda task: None)
+    monkeypatch.setattr(local, "server_url", lambda: SERVER)
+    monkeypatch.setattr(launcher, "invite_server", lambda link: SERVER)
+    started = []
+    monkeypatch.setattr(launcher.os, "execvp", lambda prog, argv: started.append(os.environ.get("COLLAB_TASK")))
+
+    def one_command(repo, args, answers):
+        replies = iter(answers)
+        monkeypatch.setattr("builtins.input", lambda _label: next(replies))
+        monkeypatch.setattr(launcher, "started_task", None)
+        monkeypatch.chdir(lite_world / repo)
+        monkeypatch.setattr(sys, "argv", ["collab-lite", *args])
+        launcher.main_lite()
+        assert next(replies, None) is None  # every question asked was answered, none more
+
+    def plain_claude(repo, session):
+        monkeypatch.delenv("COLLAB_TASK", raising=False)
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(lite_world / repo / "src"))
+        return sync.session_start({"session_id": session, "source": "startup"}, False, launched=False)
+
+    one_command("ana-repo", [], ["Refund flow"])
+    link = re.search(r"(collab-invite:\S+|https?://\S+/\S{16})", capsys.readouterr().out)[1]
+    task = loop.run_until_complete(ana.call("GET", "/api/state"))["tasks"][0]
+    assert task["name"] == "Refund flow" and started == [task["id"]]
+
+    me[0] = ben
+    one_command("ben-repo", [link], [])
+    assert started[-1] == task["id"]
+
+    for who, repo, session in ((ana, "ana-repo", "a1"), (ben, "ben-repo", "b1")):
+        me[0] = who
+        assert "linked to Refund flow" in plain_claude(repo, session)["systemMessage"]
+    t = loop.run_until_complete(my_task(ana, task["id"]))
+    assert {"a1", "b1"} <= set(t["agents"]) and len(t["members"]) == 2
+    loop.close()
+
