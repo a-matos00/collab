@@ -125,6 +125,26 @@ def test_leaving_and_deleting_need_a_typed_yes_in_a_terminal(gateway, monkeypatc
                     ("/local/account/delete", None)]
 
 
+def test_lite_tasks_are_created_from_the_terminal(monkeypatch, capsys):
+    import local
+    calls = []
+
+    def fake_call(method, route, body=None, timeout=60):
+        calls.append((route, body))
+        return {"id": "t9", "name": body["name"]} if route == "/api/tasks" else {}
+
+    monkeypatch.setattr(launcher, "call", fake_call)
+    monkeypatch.setattr(local, "lite", lambda: True)
+    launcher.command(["task", "new", "Refund", "flow"])
+    assert calls == [("/api/tasks", {"name": "Refund flow"})]
+    assert "Created task Refund flow" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="task new NAME"):
+        launcher.command(["task"])
+    monkeypatch.setattr(local, "lite", lambda: False)
+    with pytest.raises(SystemExit, match="Jira"):
+        launcher.command(["task", "new", "x"])
+
+
 def test_unknown_commands_show_the_usage():
     with pytest.raises(SystemExit) as stopped:
         launcher.command(["team", "rename"])
@@ -314,3 +334,23 @@ def test_joining_with_a_link_sets_up_a_laptop_without_collab(monkeypatch):
     monkeypatch.setattr("sys.argv", ["collab-lite", "join", link])
     launcher.main_lite()
     assert prepared == [link]
+
+
+def test_a_gateway_that_stops_at_once_says_why(tmp_path, monkeypatch):
+    import subprocess
+    import time
+
+    import local
+    monkeypatch.setattr(local, "LOG_FILE", tmp_path / "gateway.log")
+    monkeypatch.setattr(local, "base_url", lambda: None)
+    monkeypatch.setattr(local, "server_url", lambda: "http://192.168.1.20:4000")
+    monkeypatch.setattr(local, "private_dir", lambda: None)
+    monkeypatch.setattr(local, "local_token", lambda: "t")
+    (tmp_path / "gateway.log").write_text("collab gateway: an older run\n")
+    message = "collab gateway: the server address must be https (http only for localhost)"
+    real_popen = subprocess.Popen
+    monkeypatch.setattr(local.subprocess, "Popen", lambda *a, stdout, **k: real_popen(["echo", message], stdout=stdout))
+    started = time.monotonic()
+    with pytest.raises(local.GatewayError, match=r"stopped: the server address must be https"):
+        local.ensure()
+    assert time.monotonic() - started < 5

@@ -450,6 +450,12 @@ def session_start(event: dict, no_ticket: bool) -> dict:
             return {"systemMessage": f"collab: shared ({state}). Task chat: {urls}"}
         if no_ticket:
             return {}
+        if local.lite() and source == "startup" and os.environ.get("COLLAB_TASK"):
+            # the terminal just created or joined this task: link the new conversation to it without asking again
+            status, info = request("POST", "/api/sessions/link", {"id": session, "task": os.environ["COLLAB_TASK"],
+                                                                  "folder": str(project)})
+            if status == 200:
+                return {"systemMessage": f"collab: linked to {info['key']}. Chat: {info['url']}"}
         if local.lite():
             r = local.call("POST", "/local/prompt", {"session": session, "prompt": ""}, timeout=SERVER_TIMEOUT_SECONDS)
             return {"systemMessage": r["message"]} if r.get("block") else {}

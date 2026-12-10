@@ -137,14 +137,14 @@ def test_first_prompt_offers_the_developers_tasks(lite_world):
         async def prompt(sid, text):
             return await ana.call("POST", "/local/prompt", {"session": sid, "prompt": text, "project": str(lite_world)})
 
-        assert "in no task yet" in (await prompt("s1", "add the refund endpoint"))["message"]
+        assert "no task yet" in (await prompt("s1", "add the refund endpoint"))["message"]
         first = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
         await ana.call("POST", "/api/tasks", {"name": "Invoices"})
         held = await prompt("s1", "add the refund endpoint")
-        assert held["block"] and "Reply with its name: Refund flow, Invoices" in held["message"]
-        assert "Reply with its name" in (await prompt("s1", "1"))["message"]
+        assert held["block"] and "pick a task: Refund flow, Invoices" in held["message"]
+        assert "pick a task" in (await prompt("s1", "1"))["message"]
         linked = await prompt("s1", "refund FLOW")
-        assert "now linked to the task Refund flow" in linked["message"]
+        assert "linked to Refund flow" in linked["message"]
         assert not (await prompt("s1", "add the refund endpoint"))["block"]
         assert "s1" in (await my_task(ana, first["id"]))["agents"]
 
@@ -154,6 +154,12 @@ def test_first_prompt_offers_the_developers_tasks(lite_world):
 
         assert (await prompt("s4", "no task"))["block"]
         assert not (await prompt("s4", "go on"))["block"]
+
+        assert '"new NAME"' in (await prompt("s5", "add the refund endpoint"))["message"]
+        made = await prompt("s5", "new Payouts v2")
+        assert "created and linked to Payouts v2" in made["message"]
+        payouts = next(t for t in (await ana.call("GET", "/api/state"))["tasks"] if t["name"] == "Payouts v2")
+        assert "s5" in payouts["agents"] and not (await prompt("s5", "go on"))["block"]
 
     run(scenario())
 

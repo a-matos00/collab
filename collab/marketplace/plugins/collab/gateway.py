@@ -11,6 +11,7 @@ import html
 import json
 import mimetypes
 import os
+import re
 import secrets
 import socket
 import sys
@@ -761,7 +762,10 @@ async def create_task(request: Request):
     name = str(b.get("name", "")).strip()
     if not name:
         fail(400, "name is required")
-    description = str(b.get("description") or "").strip()
+    return await make_task(name, str(b.get("description") or "").strip())
+
+
+async def make_task(name: str, description: str = "") -> dict:
     tid, task = await new_team(name, {"name": name, "description": description})
     gw.task_team[task] = tid
     broadcast("update")
@@ -1504,10 +1508,22 @@ async def prompt_gate(request: Request):
     return {"block": True, "message": LINK_FIRST + (f" Assigned to you: {', '.join(offered)}." if offered else "")}
 
 
-LINK_TASK_FIRST = "collab: link this conversation to a task first."
+NEW_TASK = re.compile(r"new\s+(.+)", re.I | re.S)
+
+
+def linked_message(name: str, url: str, created: bool = False) -> str:
+    return f"collab: {'created and ' if created else ''}linked to {name}. Chat: {url}"
 
 
 async def lite_prompt_gate(sid: str, text: str, b: dict) -> dict:
+    if m := NEW_TASK.fullmatch(text):
+        name = m[1].strip()
+        task = await make_task(name)
+        try:
+            linked = await link_to_task(sid, task, b.get("branch") or name, b.get("project"))
+        except HTTPException as e:
+            return {"block": True, "message": f"collab: created the task {name}, but linking failed: {e.detail}"}
+        return {"block": True, "message": linked_message(name, linked["url"], created=True)}
     tasks = await my_tasks()
     named = [t for t in tasks if t["name"].lower() == text.lower()]
     if len(named) > 1:
@@ -1520,16 +1536,11 @@ async def lite_prompt_gate(sid: str, text: str, b: dict) -> dict:
             linked = await link_to_task(sid, task, b.get("branch") or task["name"], b.get("project"))
         except HTTPException as e:
             return {"block": True, "message": f"collab: {e.detail}"}
-        return {"block": True, "message": f"this conversation is now linked to the task {task['name']}, its context "
-                                          f"gets synchronized to the collab server while you work. Open task chat at "
-                                          f"{linked['url']}"}
+        return {"block": True, "message": linked_message(task["name"], linked["url"])}
     if not tasks:
-        return {"block": True, "message": f"{LINK_TASK_FIRST} You are in no task yet: create one in the collab UI "
-                                          f"(run {local.CLI} ui in a terminal), or join one with an invite link. Reply "
-                                          "\"no task\" to continue without sharing."}
+        return {"block": True, "message": "collab: no task yet. Reply \"new NAME\" to create one, or \"no task\"."}
     listed = ", ".join(t["name"] for t in tasks)
-    return {"block": True, "message": f"{LINK_TASK_FIRST} Reply with its name: {listed}. Or \"no task\" to continue "
-                                      "without sharing."}
+    return {"block": True, "message": f"collab: pick a task: {listed}. Reply its name, \"new NAME\", or \"no task\"."}
 
 
 @app.post("/api/sessions/{sid}/pause")

@@ -64,6 +64,27 @@ def test_compaction_keeps_only_the_summary_and_what_follows():
     assert sync.compacted(raw) and not sync.compacted(lines(user("A"), agent("B")))
 
 
+def test_a_conversation_started_after_making_a_task_is_linked_to_it(tmp_path, monkeypatch):
+    import local
+    sent = []
+
+    def fake_request(method, route, body=None):
+        sent.append((route, body))
+        if route.endswith("/context/status"):
+            return 404, {}
+        return 200, {"key": "Refund flow", "url": "https://x/?task=t9"}
+
+    monkeypatch.setattr(sync, "request", fake_request)
+    monkeypatch.setattr(sync, "signed_in_user", lambda: {"id": "u"})
+    monkeypatch.setattr(local, "base_url", lambda: "http://127.0.0.1:4100")
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setenv("COLLAB_TASK", "t9")
+    out = sync.session_start({"session_id": "s1", "source": "startup"}, False)
+    assert out["systemMessage"].startswith("collab: linked to Refund flow")
+    assert sent[-1] == ("/api/sessions/link", {"id": "s1", "task": "t9", "folder": str(tmp_path)})
+
+
 def test_a_compaction_replaces_the_stored_context(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "STATE_DIR", tmp_path / "state")
     (tmp_path / "state").mkdir()

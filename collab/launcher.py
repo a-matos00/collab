@@ -17,7 +17,7 @@ LOGIN_WAIT_SECONDS = 600
 LOGIN_POLL_SECONDS = 1
 
 COMMANDS = {"setup", "login", "logout", "status", "ui", "team", "invite", "join", "remove", "admin", "leave",
-            "account", "name"}
+            "account", "name", "task"}
 TEAM_COMMANDS = {"team", "invite", "remove", "admin", "leave"}
 SERVER_COMMANDS = {"server"}
 
@@ -236,11 +236,28 @@ def invite_server(link: str) -> str:
     return target.rpartition("/")[0] + (f"?{query}" if query else "")
 
 
+# lite: the task this run just created or joined; the Claude Code conversation it starts is linked to it at once
+started_task: str | None = None
+
+
 def join(link: str) -> None:
+    global started_task
     import local
     t = call("POST", "/local/join", {"link": link.strip()}, timeout=120)
     done(f"Joined {'task' if local.lite() else 'team'} {t['name']}")
     note(UNRECOVERABLE_TASK if local.lite() else UNRECOVERABLE)
+    if local.lite() and t.get("task"):
+        started_task = t["task"]
+
+
+def new_task(name: str) -> None:
+    global started_task
+    import local
+    t = call("POST", "/api/tasks", {"name": name.strip()})
+    done(f"Created task {t['name']}")
+    note(f"Invite teammates from the task's Members in the UI ({local.CLI} ui)")
+    note(UNRECOVERABLE_TASK)
+    started_task = t["id"]
 
 
 def prepare(invite: str | None = None) -> None:
@@ -261,7 +278,16 @@ def prepare(invite: str | None = None) -> None:
         step("Task" if local.lite() else "Team")
         join(invite)
     elif local.lite():
-        pass
+        if interactive() and not call("GET", "/api/state")["tasks"]:
+            step("Task", "you are in no task yet")
+            while True:
+                answer = ask("Invite link to join a task, or a name to create one")
+                if answer:
+                    break
+            if local.is_invite(answer):
+                join(answer)
+            else:
+                new_task(answer)
     elif not call("GET", "/local/status")["teams"] and interactive():
         step("Team", "you are in no team yet")
         answer = ask("Invite link to join a team, or a name to create one")
@@ -357,6 +383,13 @@ def command(args: list[str]) -> None:
     if local.lite() and (name in TEAM_COMMANDS or (name == "team" and rest)):
         sys.exit("collab: this server runs in lite mode: invites, members and leaving are per task, in the UI "
                  f"({local.CLI} ui)")
+    if name == "task":
+        if not local.lite():
+            sys.exit("collab: tasks come from the team's Jira tickets")
+        if len(rest) < 2 or rest[0] != "new":
+            sys.exit(f"collab: create a task with: {local.CLI} task new NAME")
+        new_task(" ".join(rest[1:]))
+        return
     if name == "name" and len(rest) == 1:
         if not local.lite():
             sys.exit("collab: your name comes from your Atlassian account")
@@ -451,8 +484,10 @@ Every other argument is passed to `claude` unchanged. Invite links carry the tea
 invitee, and paste them only into `collab join` or the UI, never into a Claude conversation.
 
 Lite mode (a server started with --lite): no Atlassian sign-in and no Jira. `collab login` signs in with a name you
-choose, `collab name NAME` changes it. Tasks are created in the UI (collab ui), each with its own members; invite links,
-members and leaving are handled per task in the UI, and `collab join LINK` joins a task.
+choose, `collab name NAME` changes it. Tasks are created with `collab task new NAME`, in the UI (collab ui), or by
+replying `new NAME` to the first prompt in Claude Code; without a task, `collab` asks for an invite link or a name for
+one first. Each task has its own members; invite links, members and leaving are handled per task in the UI, and
+`collab join LINK` joins a task.
 
 collab-lite: the same commands, for lite mode only, kept apart from a full collab setup on the same machine:
 `collab-lite server` runs a lite server with its own settings, key and database (~/.config/collab-lite,
@@ -703,6 +738,9 @@ def main() -> None:
     if shown_steps:
         print(f"\n{styled('Starting Claude Code…', '2')}\n")
     os.environ["COLLAB_LAUNCHED"] = "1"
+    os.environ.pop("COLLAB_TASK", None)
+    if started_task:
+        os.environ["COLLAB_TASK"] = started_task
     os.execvp("claude", ["claude", *args])
 
 

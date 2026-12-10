@@ -246,16 +246,33 @@ def ensure() -> str:
     private_dir()
     local_token()
     with LOG_FILE.open("a") as log:
-        subprocess.Popen(["uv", "run", "--quiet", "--script", str(PLUGIN_DIR / "gateway.py")],
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-                         env={**os.environ, "COLLAB_PROFILE": PROFILE})
+        start = log.tell()
+        proc = subprocess.Popen(["uv", "run", "--quiet", "--script", str(PLUGIN_DIR / "gateway.py")],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                                env={**os.environ, "COLLAB_PROFILE": PROFILE})
     deadline = time.monotonic() + GATEWAY_START_SECONDS
     while time.monotonic() < deadline:
         base = base_url()
         if alive(base):
             return base
+        if proc.poll() is not None:
+            # it stopped: say why at once instead of waiting out the deadline
+            raise GatewayError(f"the collab gateway stopped: {last_log_line(start)}")
         time.sleep(GATEWAY_POLL_SECONDS)
     raise GatewayError(f"the collab gateway did not start; see {LOG_FILE}")
+
+
+def last_log_line(start: int) -> str:
+    """The gateway's last message in its log since `start`, without its "collab gateway: " prefix."""
+    try:
+        with LOG_FILE.open("rb") as f:
+            f.seek(start)
+            lines = [ln.strip() for ln in f.read().decode(errors="replace").splitlines() if ln.strip()]
+    except OSError:
+        lines = []
+    if not lines:
+        return f"no message; see {LOG_FILE}"
+    return lines[-1].removeprefix("collab gateway: ")
 
 
 def call(method: str, route: str, body=None, timeout: float | None = REQUEST_TIMEOUT_SECONDS) -> dict:
