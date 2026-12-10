@@ -1,4 +1,5 @@
 import os
+import subprocess
 
 import pytest
 import sync
@@ -447,3 +448,23 @@ def test_plain_claude_uses_the_lite_setup(tmp_path, monkeypatch):
     (tmp_path / "lite").mkdir()
     (tmp_path / "lite" / "config.json").write_text("{}")
     assert local.default_profile() == "lite"
+
+
+def test_refresh_plugin_updates_an_old_plugin_once(monkeypatch):
+    calls, stopped = [], []
+
+    def fake_claude(*args, **kwargs):
+        calls.append(args)
+        out = f"Collab (collab) {version[0]}\n" if args[:2] == ("plugin", "details") else ""
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    import local
+    version = ["0.0.1"]
+    monkeypatch.setattr(launcher, "claude", fake_claude)
+    monkeypatch.setattr(local, "stop", lambda: stopped.append(1))
+    launcher.refresh_plugin()
+    assert ("plugin", "update", launcher.PLUGIN) in [c[:3] for c in calls] and stopped == [1]
+    calls.clear()
+    version[0] = launcher.plugin_version()
+    launcher.refresh_plugin()
+    assert calls == [("plugin", "details", launcher.PLUGIN)] and stopped == [1]

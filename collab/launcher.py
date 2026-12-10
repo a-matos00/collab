@@ -32,6 +32,36 @@ def plugin_installed() -> bool:
     return claude("plugin", "details", PLUGIN, check=False).returncode == 0
 
 
+def plugin_version() -> str:
+    import json
+    return json.loads((PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text())["version"]
+
+
+def install_plugin() -> None:
+    claude("plugin", "marketplace", "add", str(MARKETPLACE_DIR))
+    claude("plugin", "marketplace", "update", MARKETPLACE)
+    if plugin_installed():
+        claude("plugin", "update", PLUGIN, check=False)
+    else:
+        claude("plugin", "install", PLUGIN)
+
+
+def refresh_plugin() -> None:
+    """After collab was upgraded, Claude Code still has the old plugin: update it (and restart the gateway) quietly,
+    so upgrading never needs a setup step."""
+    import local
+    details = claude("plugin", "details", PLUGIN, check=False)
+    first = details.stdout.splitlines()[0] if details.returncode == 0 and details.stdout else ""
+    if not first or first.split()[-1] == plugin_version():
+        return
+    try:
+        install_plugin()
+        local.stop()
+    except (subprocess.CalledProcessError, local.GatewayError):
+        return
+    done(f"collab updated to {plugin_version()}")
+
+
 COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 shown_steps = 0
 
@@ -139,12 +169,7 @@ def setup(args: list[str], sign_in: bool = True) -> None:
         sys.exit(f"collab-lite: {server} is a full collab server (Atlassian and Jira); use collab for it")
     note("Installing the collab plugin in Claude Code…")
     try:
-        claude("plugin", "marketplace", "add", str(MARKETPLACE_DIR))
-        claude("plugin", "marketplace", "update", MARKETPLACE)
-        if plugin_installed():
-            claude("plugin", "update", PLUGIN, check=False)
-        else:
-            claude("plugin", "install", PLUGIN)
+        install_plugin()
     except subprocess.CalledProcessError as e:
         sys.exit(f"collab: `{' '.join(e.cmd)}` failed:\n{(e.stderr or e.stdout).strip()}")
     try:
@@ -359,6 +384,8 @@ def prepare(given: str | None = None) -> None:
         if not server and local.is_invite(answer):
             invite, answer = answer, invite_server(answer)
         setup(["--server", answer], sign_in=False)
+    else:
+        refresh_plugin()
     login(as_step=interactive())
     if invite:
         step("Task" if local.lite() else "Team")
