@@ -39,6 +39,9 @@ if ! command -v __CLI__ >/dev/null 2>&1; then
   echo "Installing collab..."
   uv tool install --force --quiet __SOURCE__
   uv tool update-shell >/dev/null 2>&1 || true
+elif command -v uv >/dev/null 2>&1; then
+  # installed before: bring it up to date, so pasting the line again is also how collab is upgraded
+  uv tool install --force --quiet __SOURCE__ >/dev/null 2>&1 || true
 fi
 if [ -z "$link" ]; then
   echo "collab is installed. Join with: __CLI__ join LINK"
