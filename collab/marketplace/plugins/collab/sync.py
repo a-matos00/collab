@@ -434,12 +434,14 @@ LINK_FIRST = ("collab: before your first request, send this conversation's Jira 
               "\"no ticket\" to work without sharing.")
 
 
-def session_start(event: dict, no_ticket: bool) -> dict:
+def session_start(event: dict, no_ticket: bool, launched: bool = True) -> dict:
+    """launched: started with collab's command; otherwise a plain `claude`, which collab joins only in a project folder
+    linked to a task before, and leaves alone everywhere else."""
     session, source = event.get("session_id"), event.get("source")
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd())
     try:
         if not signed_in_user():
-            return {"systemMessage": f"collab: not signed in; run {local.CLI} login in a terminal"}
+            return {"systemMessage": f"collab: not signed in; run {local.CLI} login in a terminal"} if launched else {}
         base = local.base_url()
         status, info = request("GET", f"/api/sessions/{session}/context/status")
         if status == 200 and info.get("shared") and info.get("tasks"):
@@ -457,7 +459,17 @@ def session_start(event: dict, no_ticket: bool) -> dict:
             if status == 200:
                 return {"systemMessage": f"collab: linked to {info['key']}. Chat: {info['url']}"}
         if local.lite():
-            r = local.call("POST", "/local/prompt", {"session": session, "prompt": ""}, timeout=SERVER_TIMEOUT_SECONDS)
+            folder = local.call("GET", f"/local/folder?path={urllib.parse.quote(str(project))}",
+                                timeout=SERVER_TIMEOUT_SECONDS)
+            if folder.get("task") and source != "compact":
+                status, info = request("POST", "/api/sessions/link", {"id": session, "task": folder["task"],
+                                                                      "folder": str(project)})
+                if status == 200:
+                    return {"systemMessage": f"collab: linked to {info['key']}. Chat: {info['url']}"}
+            if folder.get("known") or not launched:
+                return {}
+            r = local.call("POST", "/local/prompt", {"session": session, "prompt": "", "project": str(project)},
+                           timeout=SERVER_TIMEOUT_SECONDS)
             return {"systemMessage": r["message"]} if r.get("block") else {}
         try:
             name = git(project, "rev-parse", "--abbrev-ref", "HEAD")
@@ -473,7 +485,7 @@ def session_start(event: dict, no_ticket: bool) -> dict:
         return {"systemMessage": f"this conversation is now linked to the {match[1]} task, its context gets "
                                  f"synchronized to the collab server while you work. Open task chat at {info['url']}"}
     except (ServerUnavailable, local.GatewayError) as e:
-        return {"systemMessage": f"collab: this session is not shared yet: {e}"}
+        return {"systemMessage": f"collab: this session is not shared yet: {e}"} if launched else {}
 
 
 def prompt_gate(event: dict) -> None:
@@ -541,8 +553,8 @@ def main() -> None:
     except local.GatewayError as e:
         log(f"gateway: {e}")
         return
-    if args.mode == "start" and collab_session:
-        print(json.dumps(session_start(event, bool(reported.get("noTicket")))))
+    if args.mode == "start" and (collab_session or (local.lite() and event.get("session_id"))):
+        print(json.dumps(session_start(event, bool(reported.get("noTicket")), launched=collab_session)))
 
 
 if __name__ == "__main__":

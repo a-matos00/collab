@@ -99,6 +99,8 @@ class Gateway:
         self.departures: set[str] = set()
         self.jira_errors: dict[str, str] = {}
         self.local_sessions: dict[str, dict] = settings().get("localSessions", {})
+        # lite: each project folder's task (None: the folder stays private), so a conversation started there is linked
+        self.folder_tasks: dict[str, str | None] = settings().get("folderTasks", {})
         self.asking: set[str] = set()
         self.background: set[asyncio.Task] = set()
 
@@ -1437,6 +1439,8 @@ async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None
         "notice": gw.notice(tid, "agent", task, f"{gw.me['name']}'s agent {name} works on {shown}")})
     gw.session_team[sid] = tid
     remember_session(sid, linked=True)
+    if folder and gw.lite:
+        remember_folder(folder, task)
     await push_presence(again=True)
     in_background(sync_session(sid))
     broadcast("update")
@@ -1492,6 +1496,10 @@ async def prompt_gate(request: Request):
             raise
     if text.lower() in NO_TICKET:
         remember_session(sid, noTicket=True)
+        if gw.lite and b.get("project"):
+            remember_folder(str(b["project"]), None)
+            return {"block": True, "message": "collab: not shared; this folder stays private. To share it later, ask "
+                                              "Claude to link it to a task."}
         return {"block": True, "message": "collab: this conversation is not linked; nothing of it is published. "
                                           "Send your request."}
     if gw.lite:
@@ -1516,6 +1524,16 @@ def linked_message(name: str, url: str, created: bool = False) -> str:
 
 
 async def lite_prompt_gate(sid: str, text: str, b: dict) -> dict:
+    folder = await folder_task(str(b["project"])) if b.get("project") else {"known": False}
+    if folder["known"]:  # this folder's choice was made before: follow it without asking
+        if folder["task"] is None:
+            remember_session(sid, noTicket=True)
+            return {"block": False}
+        try:
+            await link_to_task(sid, await find_task(folder["task"]), b.get("branch") or folder["name"], b["project"])
+            return {"block": False}
+        except HTTPException:
+            pass
     if m := NEW_TASK.fullmatch(text):
         name = m[1].strip()
         task = await make_task(name)
@@ -1596,6 +1614,37 @@ async def get_context(sid: str, since: int = 0, after: int = 0):
         parts.append(env["v"])
     info = code_out(tid, sid, s["owner"], {k: v for k, v in s.items() if k != "records"})
     return {**info, "data": "".join(parts), "lastEnd": end}
+
+
+def remember_folder(folder: str, task: str | None) -> None:
+    key = local.folder_key(folder)
+    if key not in gw.folder_tasks or gw.folder_tasks[key] != task:
+        gw.folder_tasks[key] = task
+        save_settings(folderTasks=gw.folder_tasks)
+
+
+@app.get("/local/folder")
+async def folder_task(path: str):
+    """The task a project folder is linked to: known (asked before), its task (None: private) and the task's name."""
+    key = local.folder_key(path)
+    if key not in gw.folder_tasks:
+        return {"known": False, "task": None}
+    task = gw.folder_tasks[key]
+    if task is None:
+        return {"known": True, "task": None}
+    found = next((t for t in await my_tasks() if t["id"] == task), None)
+    if not found:  # the task was deleted or left: ask again
+        del gw.folder_tasks[key]
+        save_settings(folderTasks=gw.folder_tasks)
+        return {"known": False, "task": None}
+    return {"known": True, "task": task, "name": found["name"]}
+
+
+@app.post("/local/folder")
+async def set_folder_task(request: Request):
+    b = await body(request)
+    remember_folder(str(b["path"]), b.get("task") or None)
+    return {"saved": True}
 
 
 def remember_session(sid: str, **info) -> None:

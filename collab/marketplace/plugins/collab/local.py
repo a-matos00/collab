@@ -19,11 +19,20 @@ GATEWAY_START_SECONDS = 60
 GATEWAY_POLL_SECONDS = 0.25
 REQUEST_TIMEOUT_SECONDS = 30
 
-PROFILE = os.environ.get("COLLAB_PROFILE") or "default"
+STATE_ROOT = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "collab"
+
+
+def default_profile() -> str:
+    """Without COLLAB_PROFILE (a plain `claude`, whose hooks and tools run collab too): the lite setup when this laptop
+    has one, so collab works in plain Claude Code sessions as well."""
+    return "lite" if (STATE_ROOT / "lite" / "config.json").exists() else "default"
+
+
+PROFILE = os.environ.get("COLLAB_PROFILE") or default_profile()
 if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", PROFILE):
     raise SystemExit("COLLAB_PROFILE may contain only letters, digits, - and _")
 CLI = {"default": "collab", "lite": "collab-lite"}.get(PROFILE, f"collab --profile {PROFILE}")
-STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "collab" / PROFILE
+STATE = STATE_ROOT / PROFILE
 CONFIG_FILE = STATE / "config.json"
 GATEWAY_FILE = STATE / "gateway.json"
 TOKEN_FILE = STATE / "local-token"
@@ -67,6 +76,19 @@ def mode() -> str:
 
 def lite() -> bool:
     return mode() == "lite"
+
+
+def folder_key(path: str | Path) -> str:
+    """The folder a task is remembered for: the git repository's top folder, else the folder itself."""
+    path = Path(path).expanduser()
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=path, capture_output=True, text=True,
+                             timeout=10, stdin=subprocess.DEVNULL)
+        if top.returncode == 0 and top.stdout.strip():
+            return str(Path(top.stdout.strip()).resolve())
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return str(path.resolve())
 
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")

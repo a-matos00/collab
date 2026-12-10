@@ -44,12 +44,12 @@ if [ -z "$link" ]; then
   echo "collab is installed. Join with: __CLI__ join LINK"
   exit 0
 fi
-exec __CLI__ join "$link" </dev/tty
+exec __CLI__ __JOIN__"$link" </dev/tty
 """
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Join on collab</title>
+<title>__TITLE__</title>
 <style>
 :root { --bg: #f7f7f5; --fg: #1c1c1a; --muted: #6b6b66; --box: #fff; --line: #dddcd6; --accent: #2f5fd0; }
 @media (prefers-color-scheme: dark) {
@@ -67,15 +67,14 @@ button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; 
 ol { color: var(--muted); padding-left: 20px; }
 </style></head>
 <body><main>
-<h1>You are invited to a task on collab</h1>
-<p>Open a terminal on your Mac or Linux computer, paste this line and press Enter:</p>
+<h1>__HEADING__</h1>
+<p>Open a terminal <b>in your project folder</b> (Mac or Linux), paste this line and press Enter:</p>
 <div class="cmd"><code id="cmd">__COMMAND__</code><button id="copy" type="button">Copy</button></div>
 <ol>
 <li>It installs what is missing: uv, Claude Code and collab.</li>
-<li>It asks for your name, which your teammates see, and joins the task.</li>
-<li>Then start Claude Code with <b>__CLI__</b> instead of <b>claude</b>.</li>
+__STEPS__
 </ol>
-<p>The link works once, within 24 hours. Do not share it.</p>
+__FOOT__
 </main>
 <script>
 document.getElementById('copy').onclick = async (e) => {
@@ -88,8 +87,19 @@ document.getElementById('copy').onclick = async (e) => {
 
 
 def script(link: str = "") -> str:
+    # lite: `collab-lite LINK` (or the server's address) sets up, joins or creates a task, and opens Claude Code
     return (SCRIPT.replace("__SOURCE__", CONFIG.install_source).replace("__CLI__", cli())
-            .replace("__LINK__", link))
+            .replace("__JOIN__", "" if CONFIG.lite else "join ").replace("__LINK__", link))
+
+
+AFTER = ("<li>Claude Code opens in that folder, already part of the task. From then on, use <b>claude</b> there as "
+         "you always do: your teammates' agents and yours share what they work on.</li>")
+
+
+def page(title: str, heading: str, command: str, steps: str, foot: str) -> HTMLResponse:
+    return HTMLResponse(PAGE.replace("__TITLE__", title).replace("__HEADING__", heading)
+                        .replace("__COMMAND__", html.escape(command)).replace("__STEPS__", steps)
+                        .replace("__FOOT__", foot).replace("__CLI__", cli()), headers=HEADERS)
 
 
 def cli() -> str:
@@ -98,7 +108,17 @@ def cli() -> str:
 
 @router.get("/install.sh")
 async def install_script():
-    return PlainTextResponse(script(), headers={"cache-control": "no-store"})
+    return PlainTextResponse(script(CONFIG.public_url if CONFIG.lite else ""), headers={"cache-control": "no-store"})
+
+
+@router.get("/")
+async def start_page():
+    """A lite server's address opened in a browser: the one line that sets a laptop up and starts a task."""
+    if not CONFIG.lite:
+        raise HTTPException(404, "not found")
+    return page("Start on collab", "Start a task on collab", f"curl -fsSL {CONFIG.public_url}/install.sh | sh",
+                "<li>It asks for your name and what you are working on, and gives you a link to send to a "
+                "teammate.</li>" + AFTER, "<p>Teammates you send the link to join with one line too.</p>")
 
 
 @router.get("/{code}")
@@ -108,4 +128,10 @@ async def invite_page(code: str, accept: str = Header("")):
     if "text/html" not in accept:  # curl -fsSL LINK | sh: the link itself is the installer and joins with itself
         return PlainTextResponse(script(f"{CONFIG.public_url}/{code}"), headers={"cache-control": "no-store"})
     command = f"curl -fsSL {CONFIG.public_url}/{code} | sh"
-    return HTMLResponse(PAGE.replace("__COMMAND__", html.escape(command)).replace("__CLI__", cli()), headers=HEADERS)
+    if CONFIG.lite:
+        steps = "<li>It asks for your name, which your teammates see, and joins the task.</li>" + AFTER
+    else:
+        steps = ("<li>It asks for your name, which your teammates see, and joins the task.</li>"
+                 "<li>Then start Claude Code with <b>__CLI__</b> instead of <b>claude</b>.</li>")
+    return page("Join on collab", "You are invited to a task on collab", command, steps,
+                "<p>The link works once, within 24 hours. Do not share it.</p>")

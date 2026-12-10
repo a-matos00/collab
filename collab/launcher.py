@@ -248,42 +248,125 @@ def join(link: str) -> None:
     note(UNRECOVERABLE_TASK if local.lite() else UNRECOVERABLE)
     if local.lite() and t.get("task"):
         started_task = t["task"]
+        open_task_page(t["task"])
 
 
 def new_task(name: str) -> None:
     global started_task
-    import local
     t = call("POST", "/api/tasks", {"name": name.strip()})
     done(f"Created task {t['name']}")
-    note(f"Invite teammates from the task's Members in the UI ({local.CLI} ui)")
-    note(UNRECOVERABLE_TASK)
     started_task = t["id"]
+    show_invite(t["id"])
+    open_task_page(t["id"])
 
 
-def prepare(invite: str | None = None) -> None:
-    """Set up collab, sign in and join, asking in the terminal for what is missing. invite: a link to set up and join
-    with (`collab join LINK` on a laptop without collab, as the install script of a short link runs it)."""
+def open_task_page(task: str) -> None:
+    """Opens the task in the browser once: it is where the task's chat and Ask AI are, and from then on the task links
+    Claude Code shows open in this browser directly."""
     import local
-    if not plugin_installed() or not local.server_url():
+    if not interactive():
+        return
+    try:
+        base = local.ensure()
+        if webbrowser.open(f"{base}/open?k={local.local_token()}&task={urllib.parse.quote(task)}"):
+            note("Opened the task in your browser: its chat and Ask AI are there")
+    except (local.GatewayError, webbrowser.Error):
+        pass
+
+
+def show_invite(task: str) -> None:
+    """A fresh invite link for the task, printed to send to one teammate."""
+    import local
+    link = call("POST", "/local/invites", {"task": task, "for": ""})["link"]
+    print(f"\n   Send this to a teammate {styled('(one person, within 24 hours)', '2')}:\n\n   {styled(link, '1')}\n")
+    note(f"For each more teammate: {local.CLI} invite")
+
+
+def my_tasks() -> list[dict]:
+    import local
+    me = call("GET", "/local/status")["user"]["id"]
+    return [t for t in call("GET", "/api/state")["tasks"] if me in t["members"] and not t.get("archived")]
+
+
+def task_here() -> str:
+    """Lite: the task of this folder, else the only task, else the one picked from a list."""
+    import local
+    linked = call("GET", f"/local/folder?path={urllib.parse.quote(str(Path.cwd()))}")
+    if linked.get("task"):
+        return linked["task"]
+    tasks = my_tasks()
+    if not tasks:
+        sys.exit(f"collab: you are in no task yet; run {local.CLI} in your project folder to create one")
+    if len(tasks) == 1:
+        return tasks[0]["id"]
+    if not interactive():
+        sys.exit("collab: run this in a terminal in the task's project folder")
+    for i, t in enumerate(tasks, 1):
+        print(f"   {styled(str(i), '1')}  {t['name']}")
+    while True:
+        answer = ask("Which task (number)")
+        if answer.isdigit() and 1 <= int(answer) <= len(tasks):
+            return tasks[int(answer) - 1]["id"]
+
+
+def is_project(folder: Path) -> bool:
+    """A folder to link to a task: anything but the home folder or the file system's root."""
+    return folder.resolve() not in (Path.home().resolve(), Path("/"))
+
+
+def choose_folder_task(folder: Path) -> None:
+    """Lite: the first run in a project folder asks once which task its conversations belong to, and remembers it;
+    from then on any Claude Code conversation there, also a plain `claude`, is linked to that task."""
+    global started_task
+    import local
+    if started_task:
+        call("POST", "/local/folder", {"path": str(folder), "task": started_task})
+        return
+    if call("GET", f"/local/folder?path={urllib.parse.quote(str(folder))}")["known"] or not interactive():
+        return
+    tasks = my_tasks()
+    step("Project", f"which task is {folder.name} for?  asked once for this folder")
+    for i, t in enumerate(tasks, 1):
+        print(f"   {styled(str(i), '1')}  {t['name']}")
+    hint = "a number, " if tasks else ""
+    answer = ask(f"Type {hint}a name for a new task, or p to keep this folder private",
+                 default="1" if len(tasks) == 1 else None)
+    if answer.lower() == "p":
+        call("POST", "/local/folder", {"path": str(folder), "task": None})
+        done("This folder stays private; nothing of its conversations is shared")
+    elif answer.isdigit() and 1 <= int(answer) <= len(tasks):
+        started_task = tasks[int(answer) - 1]["id"]
+        call("POST", "/local/folder", {"path": str(folder), "task": started_task})
+        done(f"{folder.name} is linked to {tasks[int(answer) - 1]['name']}")
+    else:
+        new_task(answer)
+        call("POST", "/local/folder", {"path": str(folder), "task": started_task})
+
+
+def prepare(given: str | None = None) -> None:
+    """Set up collab, sign in and join, asking in the terminal for what is missing. given: an invite link to set up
+    and join with, or (lite) the server's address, as the one-line install from the server's page passes them."""
+    import local
+    invite = given if given and local.is_invite(given) else None
+    server = (invite_server(invite) if invite else given) if given else None
+    if not plugin_installed() or not local.server_url() or (
+            server and local.split_pin(server)[0] != local.server_url()):
         if not interactive():
             sys.exit(f"collab: run {local.CLI} once in a terminal to set it up")
         print(styled("Setting up collab", "1") + styled("  · each question is asked once", "2"))
         step("Server")
-        answer = invite or ask("Invite link, or the collab server address")
-        if local.is_invite(answer):
-            invite = answer
-        setup(["--server", invite_server(answer) if invite else answer], sign_in=False)
+        answer = server or ask("Invite link, or the collab server address")
+        if not server and local.is_invite(answer):
+            invite, answer = answer, invite_server(answer)
+        setup(["--server", answer], sign_in=False)
     login(as_step=interactive())
     if invite:
         step("Task" if local.lite() else "Team")
         join(invite)
     elif local.lite():
-        if interactive() and not call("GET", "/api/state")["tasks"]:
-            step("Task", "you are in no task yet")
-            while True:
-                answer = ask("Invite link to join a task, or a name to create one")
-                if answer:
-                    break
+        if interactive() and not my_tasks():
+            step("Task", "what are you working on?")
+            answer = ask("Name a task (e.g. Refund flow), or paste an invite link")
             if local.is_invite(answer):
                 join(answer)
             else:
@@ -380,6 +463,9 @@ def show_team() -> None:
 def command(args: list[str]) -> None:
     import local
     name, rest = args[0], args[1:]
+    if local.lite() and name == "invite" and not rest:
+        show_invite(task_here())
+        return
     if local.lite() and (name in TEAM_COMMANDS or (name == "team" and rest)):
         sys.exit("collab: this server runs in lite mode: invites, members and leaving are per task, in the UI "
                  f"({local.CLI} ui)")
@@ -483,11 +569,12 @@ def command(args: list[str]) -> None:
 Every other argument is passed to `claude` unchanged. Invite links carry the team key's secret: send them only to the
 invitee, and paste them only into `collab join` or the UI, never into a Claude conversation.
 
-Lite mode (a server started with --lite): no Atlassian sign-in and no Jira. `collab login` signs in with a name you
-choose, `collab name NAME` changes it. Tasks are created with `collab task new NAME`, in the UI (collab ui), or by
-replying `new NAME` to the first prompt in Claude Code; without a task, `collab` asks for an invite link or a name for
-one first. Each task has its own members; invite links, members and leaving are handled per task in the UI, and
-`collab join LINK` joins a task.
+Lite mode (a server started with --lite): no Atlassian sign-in and no Jira. One command does it all: run
+`collab-lite` (or `collab-lite LINK` with an invite link) in your project folder. The first time it installs and
+signs you in with a name; it asks once which task the folder belongs to (pick one, type a new name, or keep it
+private), then starts Claude linked to it. After that, plain `claude` in that folder is linked too.
+`collab-lite invite` gives a link for one more teammate; `collab-lite task new NAME` makes another task; in Claude,
+reply `new NAME` to the first prompt to make one there. `collab-lite ui` opens tasks and chat in the browser.
 
 collab-lite: the same commands, for lite mode only, kept apart from a full collab setup on the same machine:
 `collab-lite server` runs a lite server with its own settings, key and database (~/.config/collab-lite,
@@ -716,12 +803,17 @@ def main() -> None:
     if args[:1] and args[0] in SERVER_COMMANDS:
         server_command(args, lite_only)
         return
-    profile = option(args, "--profile") or (LITE_PROFILE if lite_only else None)
-    if profile:
-        os.environ["COLLAB_PROFILE"] = profile
+    # explicit, so the plugin's hooks of a plain `claude` (no COLLAB_PROFILE) never decide which setup this command uses
+    os.environ["COLLAB_PROFILE"] = option(args, "--profile") or (LITE_PROFILE if lite_only else "default")
     sys.path.insert(0, str(PLUGIN_DIR))
     import local
-    if args[:1] == ["join"] and len(args) == 2 and not local.server_url():
+    given = None
+    if lite_only and args[:1] == ["join"] and len(args) == 2:
+        args = args[1:]
+    if lite_only and args and (local.is_invite(args[0]) or args[0].startswith(("https://", "http://"))):
+        # `collab-lite LINK` or `collab-lite https://SERVER`: what the server's one-line install runs
+        given = args.pop(0)
+    elif args[:1] == ["join"] and len(args) == 2 and not local.server_url():
         if not shutil.which("claude"):
             sys.exit("collab: Claude Code (`claude`) is not installed or not on PATH")
         prepare(args[1])
@@ -734,7 +826,14 @@ def main() -> None:
         return
     if not shutil.which("claude"):
         sys.exit("collab: Claude Code (`claude`) is not installed or not on PATH")
-    prepare()
+    prepare(given)
+    if local.lite():
+        folder = Path.cwd()
+        if not is_project(folder):
+            print(f"\n{styled('Done.', '1')} Open a terminal in your project folder and run "
+                  f"{styled(local.CLI, '1')} there; after that, plain claude works in it too.")
+            return
+        choose_folder_task(Path(local.folder_key(folder)))
     if shown_steps:
         print(f"\n{styled('Starting Claude Code…', '2')}\n")
     os.environ["COLLAB_LAUNCHED"] = "1"

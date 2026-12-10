@@ -6,6 +6,13 @@ import sync
 from collab import launcher
 
 
+@pytest.fixture(autouse=True)
+def no_browser(monkeypatch):
+    opened = []
+    monkeypatch.setattr(launcher, "open_task_page", opened.append)
+    return opened
+
+
 SECRETS = {
     "aws key id": "AKIAABCDEFGHIJKLMNOP",
     "github token": "ghp_" + "a1B2" * 9,
@@ -131,13 +138,16 @@ def test_lite_tasks_are_created_from_the_terminal(monkeypatch, capsys):
 
     def fake_call(method, route, body=None, timeout=60):
         calls.append((route, body))
-        return {"id": "t9", "name": body["name"]} if route == "/api/tasks" else {}
+        if route == "/api/tasks":
+            return {"id": "t9", "name": body["name"]}
+        return {"link": "https://collab.example.com/abcdefghijkmnpqr"} if route == "/local/invites" else {}
 
     monkeypatch.setattr(launcher, "call", fake_call)
     monkeypatch.setattr(local, "lite", lambda: True)
     launcher.command(["task", "new", "Refund", "flow"])
-    assert calls == [("/api/tasks", {"name": "Refund flow"})]
-    assert "Created task Refund flow" in capsys.readouterr().out
+    assert calls == [("/api/tasks", {"name": "Refund flow"}), ("/local/invites", {"task": "t9", "for": ""})]
+    out = capsys.readouterr().out
+    assert "Created task Refund flow" in out and "https://collab.example.com/abcdefghijkmnpqr" in out
     with pytest.raises(SystemExit, match="task new NAME"):
         launcher.command(["task"])
     monkeypatch.setattr(local, "lite", lambda: False)
@@ -328,12 +338,18 @@ def test_joining_with_a_link_sets_up_a_laptop_without_collab(monkeypatch):
     assert launcher.invite_server(link) == "https://collab.example.com"
     monkeypatch.setattr(local, "server_url", lambda: None)
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
-    prepared = []
+    prepared, linked, started = [], [], []
     monkeypatch.setattr(launcher, "prepare", prepared.append)
     monkeypatch.setattr(launcher, "command", lambda args: pytest.fail("join on a new laptop sets it up first"))
-    monkeypatch.setattr("sys.argv", ["collab-lite", "join", link])
-    launcher.main_lite()
-    assert prepared == [link]
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setattr(launcher, "is_project", lambda folder: True)
+    monkeypatch.setattr(launcher, "choose_folder_task", linked.append)
+    monkeypatch.setattr(launcher.os, "execvp", lambda name, argv: started.append(argv))
+    # the one-line install runs `collab-lite LINK`; `collab-lite join LINK` does the same
+    for argv in (["collab-lite", link], ["collab-lite", "join", link]):
+        monkeypatch.setattr("sys.argv", argv)
+        launcher.main_lite()
+    assert prepared == [link, link] and len(linked) == 2 and started == [["claude"], ["claude"]]
 
 
 def test_a_gateway_that_stops_at_once_says_why(tmp_path, monkeypatch):
@@ -354,3 +370,80 @@ def test_a_gateway_that_stops_at_once_says_why(tmp_path, monkeypatch):
     with pytest.raises(local.GatewayError, match=r"stopped: the server address must be https"):
         local.ensure()
     assert time.monotonic() - started < 5
+
+
+class LiteGateway:
+    """What the launcher asks the gateway in lite mode, with two tasks and no folder linked yet."""
+
+    def __init__(self):
+        self.calls, self.folders = [], {}
+
+    def __call__(self, method, route, body=None, timeout=60):
+        self.calls.append((method, route, body))
+        if route == "/local/status":
+            return {"signedIn": True, "user": {"id": "u1", "name": "Ana"}}
+        if route == "/api/state":
+            return {"tasks": [{"id": "t1", "name": "Refund flow", "members": ["u1"]},
+                              {"id": "t2", "name": "Invoices", "members": ["u1"]}]}
+        if route.startswith("/local/folder?"):
+            return {"known": False, "task": None}
+        if route == "/local/folder":
+            self.folders[body["path"]] = body["task"]
+            return {"saved": True}
+        if route == "/api/tasks":
+            return {"id": "t3", "name": body["name"]}
+        if route == "/local/invites":
+            return {"link": "https://collab.example.com/abcdefghijkmnpqr"}
+        return {}
+
+
+@pytest.mark.parametrize("answer, task", [("2", "t2"), ("p", None), ("Payouts v2", "t3")])
+def test_a_new_project_folder_is_asked_once_for_its_task(answer, task, monkeypatch, tmp_path, capsys):
+    gateway = LiteGateway()
+    monkeypatch.setattr(launcher, "call", gateway)
+    monkeypatch.setattr(launcher, "interactive", lambda: True)
+    monkeypatch.setattr(launcher, "started_task", None)
+    monkeypatch.setattr("builtins.input", lambda _label: answer)
+    launcher.choose_folder_task(tmp_path)
+    assert gateway.folders == {str(tmp_path): task} and launcher.started_task == task
+    if task == "t3":
+        assert "https://collab.example.com/abcdefghijkmnpqr" in capsys.readouterr().out
+
+
+def test_a_folder_linked_before_is_not_asked_again(monkeypatch, tmp_path):
+    gateway = LiteGateway()
+    monkeypatch.setattr(launcher, "call", lambda m, r, b=None, timeout=60: (
+        {"known": True, "task": "t1"} if r.startswith("/local/folder?") else gateway(m, r, b)))
+    monkeypatch.setattr(launcher, "interactive", lambda: True)
+    monkeypatch.setattr(launcher, "started_task", None)
+    monkeypatch.setattr("builtins.input", lambda _label: pytest.fail("asked again"))
+    launcher.choose_folder_task(tmp_path)
+    assert launcher.started_task is None
+
+
+def test_the_server_address_alone_sets_up_a_laptop_and_starts_a_task(monkeypatch, tmp_path):
+    import local
+    gateway = LiteGateway()
+    gateway_state = gateway.__call__
+    monkeypatch.setattr(launcher, "call", lambda m, r, b=None, timeout=60: (
+        {"tasks": []} if r == "/api/state" else gateway_state(m, r, b)))
+    monkeypatch.setattr(launcher, "interactive", lambda: True)
+    monkeypatch.setattr(launcher, "started_task", None)
+    monkeypatch.setattr(launcher, "plugin_installed", lambda: False)
+    monkeypatch.setattr(local, "server_url", lambda: None)
+    monkeypatch.setattr(local, "lite", lambda: True)
+    servers = []
+    monkeypatch.setattr(launcher, "setup", lambda args, sign_in=True: servers.append(args))
+    monkeypatch.setattr("builtins.input", lambda _label: "Refund flow")
+    launcher.prepare("https://collab.example.com")
+    assert servers == [["--server", "https://collab.example.com"]]
+    assert ("POST", "/api/tasks", {"name": "Refund flow"}) in gateway.calls and launcher.started_task == "t3"
+
+
+def test_plain_claude_uses_the_lite_setup(tmp_path, monkeypatch):
+    import local
+    monkeypatch.setattr(local, "STATE_ROOT", tmp_path)
+    assert local.default_profile() == "default"
+    (tmp_path / "lite").mkdir()
+    (tmp_path / "lite" / "config.json").write_text("{}")
+    assert local.default_profile() == "lite"

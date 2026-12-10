@@ -134,8 +134,10 @@ def test_first_prompt_offers_the_developers_tasks(lite_world):
     async def scenario():
         ana = await laptop("Ana", lite_world)
 
-        async def prompt(sid, text):
-            return await ana.call("POST", "/local/prompt", {"session": sid, "prompt": text, "project": str(lite_world)})
+        async def prompt(sid, text, folder="project"):
+            (lite_world / folder).mkdir(exist_ok=True)
+            return await ana.call("POST", "/local/prompt", {"session": sid, "prompt": text,
+                                                            "project": str(lite_world / folder)})
 
         assert "no task yet" in (await prompt("s1", "add the refund endpoint"))["message"]
         first = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
@@ -148,18 +150,27 @@ def test_first_prompt_offers_the_developers_tasks(lite_world):
         assert not (await prompt("s1", "add the refund endpoint"))["block"]
         assert "s1" in (await my_task(ana, first["id"]))["agents"]
 
+        # the folder remembers its task: the next conversation there is linked without asking
+        assert not (await prompt("s6", "add tests"))["block"]
+        assert "s6" in (await my_task(ana, first["id"]))["agents"]
+        assert (await ana.call("GET", "/local/folder", params={"path": str(lite_world / "project")}))["task"] == first["id"]
+
         r = await ana.call("POST", "/api/sessions/link", {"id": "s2", "task": "invoices"})
         assert r["key"] == "Invoices"
         await ana.call("POST", "/api/sessions/link", {"id": "s3", "task": "nothing"}, expect=404)
 
-        assert (await prompt("s4", "no task"))["block"]
-        assert not (await prompt("s4", "go on"))["block"]
+        # "no task" keeps a folder private: its next conversation is not asked and not linked
+        assert "stays private" in (await prompt("s4", "no task", "private"))["message"]
+        assert not (await prompt("s4", "go on", "private"))["block"]
+        assert not (await prompt("s7", "hello", "private"))["block"]
+        state = await ana.call("GET", "/api/state")
+        assert not any("s7" in t["agents"] for t in state["tasks"])
 
-        assert '"new NAME"' in (await prompt("s5", "add the refund endpoint"))["message"]
-        made = await prompt("s5", "new Payouts v2")
+        assert '"new NAME"' in (await prompt("s5", "add the refund endpoint", "payouts"))["message"]
+        made = await prompt("s5", "new Payouts v2", "payouts")
         assert "created and linked to Payouts v2" in made["message"]
         payouts = next(t for t in (await ana.call("GET", "/api/state"))["tasks"] if t["name"] == "Payouts v2")
-        assert "s5" in payouts["agents"] and not (await prompt("s5", "go on"))["block"]
+        assert "s5" in payouts["agents"] and not (await prompt("s5", "go on", "payouts"))["block"]
 
     run(scenario())
 
@@ -257,12 +268,14 @@ def test_short_invite_links_open_a_page_that_installs_and_joins(lite_world):
         async with server_client() as s:
             page = await s.get(f"/{iid}{secret}", headers={"accept": "text/html"})
             assert page.status_code == 200 and page.headers["referrer-policy"] == "no-referrer"
-            assert f"curl -fsSL {link} | sh" in page.text and "collab-lite" in page.text
+            assert f"curl -fsSL {link} | sh" in page.text and "in your project folder" in page.text
             piped = (await s.get(f"/{iid}{secret}", headers={"accept": "*/*"})).text
             assert f'link="${{1:-{link}}}"' in piped and "command -v collab-lite" in piped
             script = (await s.get("/install.sh")).text
             assert "uv tool install --force --quiet git+https://github.com/a-matos00/collab" in script
-            assert 'exec collab-lite join "$link" </dev/tty' in script
+            assert 'exec collab-lite "$link" </dev/tty' in script and f'link="${{1:-{SERVER}}}"' in script
+            start = await s.get("/", headers={"accept": "text/html"})
+            assert start.status_code == 200 and f"curl -fsSL {SERVER}/install.sh | sh" in start.text
             assert (await s.get("/not-an-invite-code")).status_code == 404
             assert (await s.get("/health")).status_code == 200
 

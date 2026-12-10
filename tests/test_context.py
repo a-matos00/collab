@@ -85,6 +85,34 @@ def test_a_conversation_started_after_making_a_task_is_linked_to_it(tmp_path, mo
     assert sent[-1] == ("/api/sessions/link", {"id": "s1", "task": "t9", "folder": str(tmp_path)})
 
 
+@pytest.mark.parametrize("folder, launched, linked, message", [
+    ({"known": True, "task": "t1", "name": "Refund flow"}, False, True, "collab: linked to Refund flow"),
+    ({"known": False, "task": None}, False, False, None),
+    ({"known": True, "task": None}, True, False, None),
+])
+def test_a_plain_claude_joins_collab_only_in_a_linked_folder(folder, launched, linked, message, tmp_path, monkeypatch):
+    import local
+    sent = []
+
+    def fake_request(method, route, body=None):
+        sent.append(route)
+        if route.endswith("/context/status"):
+            return 404, {}
+        return 200, {"key": "Refund flow", "url": "https://x/?task=t1"}
+
+    monkeypatch.setattr(sync, "request", fake_request)
+    monkeypatch.setattr(sync, "signed_in_user", lambda: {"id": "u"})
+    monkeypatch.setattr(local, "base_url", lambda: "http://127.0.0.1:4100")
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setattr(local, "call", lambda m, r, b=None, timeout=None: (
+        folder if r.startswith("/local/folder?") else pytest.fail(f"asked {r}")))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.delenv("COLLAB_TASK", raising=False)
+    out = sync.session_start({"session_id": "s1", "source": "startup"}, False, launched=launched)
+    assert ("/api/sessions/link" in sent) == linked
+    assert out.get("systemMessage", "").startswith(message) if message else out == {}
+
+
 def test_a_compaction_replaces_the_stored_context(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "STATE_DIR", tmp_path / "state")
     (tmp_path / "state").mkdir()
