@@ -926,7 +926,8 @@ function renderNav() {
     a.classList.toggle('active', a.dataset.view === view);
     const bubble = a.dataset.view === 'chats' && chatNotifs;
     const count = a.dataset.view === 'tasks' ? newTasks : 0;
-    a.innerHTML = `${a.dataset.view[0].toUpperCase()}${a.dataset.view.slice(1)}${bubble ? `<span class="count-bubble">${bubble > 99 ? '99+' : bubble}</span>` : ''}${count ? `<span class="new-mark">${count}</span>` : ''}`;
+    a.dataset.label ??= a.textContent;
+    a.innerHTML = `${a.dataset.label}${bubble ? `<span class="count-bubble">${bubble > 99 ? '99+' : bubble}</span>` : ''}${count ? `<span class="new-mark">${count}</span>` : ''}`;
   });
 }
 
