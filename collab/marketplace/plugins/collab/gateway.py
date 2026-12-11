@@ -1420,8 +1420,14 @@ async def unshare(sid: str):
 async def link(request: Request):
     b = await body(request)
     if gw.lite:
-        return await link_to_task(str(b["id"]), await find_task(str(b.get("task") or "")), b.get("name"),
-                                  b.get("folder"))
+        task = await find_task(str(b.get("task") or ""))
+        if b.get("lazy"):
+            # a conversation that starts in a linked folder joins the task at its first prompt: one opened and
+            # closed without a word never shows up as an agent or in the chat
+            remember_session(str(b["id"]), pending={"task": task["id"], "name": b.get("name"),
+                                                    "folder": b.get("folder")})
+            return {"key": task["name"], "url": f"http://127.0.0.1:{gw.port}/?task={task['id']}", "pending": True}
+        return await link_to_task(str(b["id"]), task, b.get("name"), b.get("folder"))
     return await link_conversation(str(b["id"]), str(b["key"]), b.get("name"), b.get("folder"))
 
 
@@ -1842,6 +1848,22 @@ def sync_all() -> None:
         in_background(sync_session(sid))
 
 
+async def link_pending(sid: str) -> None:
+    pending = gw.local_sessions.get(sid, {}).get("pending")
+    if not pending:
+        return
+    remember_session(sid, pending=None)
+    with contextlib.suppress(HTTPException):
+        await link_to_task(sid, await find_task(pending["task"]), pending.get("name"), pending.get("folder"))
+
+
+@app.post("/local/prompted")
+async def prompted(request: Request):
+    """The conversation got its first prompt (or another): a link waiting for it is made now."""
+    await link_pending(str((await body(request)).get("session", "")))
+    return {"ok": True}
+
+
 @app.post("/local/sync")
 async def hook_event(request: Request):
     b = await body(request)
@@ -1851,6 +1873,10 @@ async def hook_event(request: Request):
     reported = {"project": b.get("project"), "configDir": b.get("configDir"), "pid": b.get("pid")}
     remember_session(sid, transcript=str(b["transcript"]), open=b.get("event") != "SessionEnd",
                      **{k: v for k, v in reported.items() if v})
+    if b.get("event") == "SessionEnd":
+        remember_session(sid, pending=None)  # ended before its first prompt: never linked
+    elif b.get("event") in ("Stop", "PostToolUse"):
+        await link_pending(sid)
     await push_presence()
     in_background(sync_session(sid, b.get("lastMessage") if b.get("event") == "Stop" else None))
     return {"ok": True, "noTicket": bool(gw.local_sessions[sid].get("noTicket"))}

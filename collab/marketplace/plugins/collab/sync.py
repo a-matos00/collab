@@ -459,7 +459,7 @@ def session_start(event: dict, no_ticket: bool, launched: bool = True) -> dict:
             return {}
         if local.lite() and source == "startup" and os.environ.get("COLLAB_TASK"):
             # the terminal just created or joined this task: link the new conversation to it without asking again
-            status, info = request("POST", "/api/sessions/link", {"id": session, "task": os.environ["COLLAB_TASK"],
+            status, info = request("POST", "/api/sessions/link", {"id": session, "task": os.environ["COLLAB_TASK"], "lazy": True,
                                                                   "folder": str(project)})
             if status == 200:
                 return {"systemMessage": f"collab: linked to {info['key']}. Chat: {info['url']}"}
@@ -467,7 +467,7 @@ def session_start(event: dict, no_ticket: bool, launched: bool = True) -> dict:
             folder = local.call("GET", f"/local/folder?path={urllib.parse.quote(str(project))}",
                                 timeout=SERVER_TIMEOUT_SECONDS)
             if folder.get("task") and source != "compact":
-                status, info = request("POST", "/api/sessions/link", {"id": session, "task": folder["task"],
+                status, info = request("POST", "/api/sessions/link", {"id": session, "task": folder["task"], "lazy": True,
                                                                       "folder": str(project)})
                 if status == 200:
                     return {"systemMessage": f"collab: linked to {info['key']}. Chat: {info['url']}"}
@@ -550,6 +550,11 @@ def main() -> None:
     event = json.load(sys.stdin)
     collab_session = bool(os.environ.get("COLLAB_LAUNCHED") and event.get("session_id"))
     if args.mode == "prompt":
+        if local.lite() and event.get("session_id"):
+            try:
+                local.call("POST", "/local/prompted", {"session": event["session_id"]}, timeout=SERVER_TIMEOUT_SECONDS)
+            except local.GatewayError as e:
+                log(f"gateway: {e}")
         if collab_session:
             prompt_gate(event)
         return

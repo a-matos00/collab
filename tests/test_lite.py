@@ -399,7 +399,17 @@ def test_the_whole_lite_flow_from_the_terminal(lite_world, monkeypatch, capsys):
     for who, repo, session in ((ana, "ana-repo", "a1"), (ben, "ben-repo", "b1")):
         me[0] = who
         assert "linked to Refund flow" in plain_claude(repo, session)["systemMessage"]
+    # a conversation joins the task at its first prompt: one opened and closed without a word never shows up
     t = loop.run_until_complete(my_task(ana, task["id"]))
+    assert not {"a1", "b1"} & set(t["agents"])
+    me[0] = ana
+    plain_claude("ana-repo", "a2")
+    gateway("POST", "/local/sync", {"session": "a2", "transcript": "/nowhere.jsonl", "event": "SessionEnd"})
+    for who, session in ((ana, "a1"), (ben, "b1")):
+        me[0] = who
+        gateway("POST", "/local/prompted", {"session": session})
+    t = loop.run_until_complete(my_task(ana, task["id"]))
+    assert "a2" not in t["agents"]
     assert {"a1", "b1"} <= set(t["agents"]) and len(t["members"]) == 2
     loop.close()
 

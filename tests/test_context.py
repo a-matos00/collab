@@ -82,7 +82,8 @@ def test_a_conversation_started_after_making_a_task_is_linked_to_it(tmp_path, mo
     monkeypatch.setenv("COLLAB_TASK", "t9")
     out = sync.session_start({"session_id": "s1", "source": "startup"}, False)
     assert out["systemMessage"].startswith("collab: linked to Refund flow")
-    assert sent[-1] == ("/api/sessions/link", {"id": "s1", "task": "t9", "folder": str(tmp_path)})
+    assert sent[-1] == ("/api/sessions/link", {"id": "s1", "task": "t9", "lazy": True,
+                                                         "folder": str(tmp_path)})
 
 
 @pytest.mark.parametrize("folder, launched, linked, message", [
