@@ -156,6 +156,7 @@
   .chat-head:empty { display: none; }
   .chat-head .name { font-weight: 500; font-size: 16px; }
   .head-agent { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .head-agent .grow { flex: 1; min-width: 0; }
 
   #sideTabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
   #sideTabs button { flex: 1; height: 32px; background: none; border: 0; border-radius: 8px; color: var(--muted); cursor: pointer; }
@@ -419,6 +420,18 @@
   </form>
 </dialog>
 
+<dialog id="renameDialog">
+  <form method="dialog">
+    <div class="dialog-title">Rename agent</div>
+    <div class="dialog-sub">Teammates see this name. In Claude Code, /rename does the same.</div>
+    <input id="renameInput" maxlength="80" autocomplete="off">
+    <div class="dialog-buttons">
+      <button class="btn" value="cancel">Cancel</button>
+      <button class="btn primary" value="ok">Rename</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="confirmDialog">
   <form method="dialog">
     <div class="dialog-title" id="confirmTitle"></div>
@@ -474,6 +487,16 @@ function confirmAction(title, text, ok) {
   $('confirmDialog').showModal();
   return new Promise((resolve) => $('confirmDialog').addEventListener('close', () => resolve($('confirmDialog').returnValue === 'ok'), { once: true }));
 }
+async function renameAgent(id) {
+  $('renameInput').value = agentName(id);
+  $('renameDialog').returnValue = '';
+  $('renameDialog').showModal();
+  $('renameInput').select();
+  const ok = await new Promise((resolve) => $('renameDialog').addEventListener('close', () => resolve($('renameDialog').returnValue === 'ok'), { once: true }));
+  const name = $('renameInput').value.trim();
+  if (ok && name && name !== agentName(id) && await post(`/api/sessions/${id}/name`, { name })) await refresh();
+}
+const renameButton = (id) => `<button class="btn small" data-rename="${id}" title="Rename this agent">Rename</button>`;
 const dot = (live) => `<span class="dot${live ? ' live' : ''}" title="${live ? 'open on its owner\'s machine' : 'closed'}"></span>`;
 
 let state = null;
@@ -640,7 +663,7 @@ function renderChatView() {
       const label = a?.project ? a.project.split('/').filter(Boolean).pop() : agentName(id);
       const more = count > 1 ? ` · ${count} conversations` : '';
       return `<div class="side-agent" data-ctx="${id}"><div class="head-agent">${dot(a?.live)}
-          <span class="ellipsis"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}${more}</span></span></div></div>`;
+          <span class="ellipsis grow"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}${more}</span></span>${a?.owner === me ? renameButton(id) : ''}</div></div>`;
     }).join('') + addAgentRow(t);
   }
 }
@@ -747,7 +770,7 @@ function renderTask() {
     agents += `<div class="member">${user === me ? 'You' : esc(uname(user))}</div>`;
     agents += theirs.map((id) => {
       const action = user === me
-        ? `<button class="btn small" data-unassign="${id}">Remove</button>`
+        ? `${renameButton(id)}<button class="btn small" data-unassign="${id}">Remove</button>`
         : '';
       return `<div class="row">${dot(agent(id)?.live)}<span class="grow ellipsis ${user === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span>${agent(id)?.shared ? '' : '<span class="faint">Not shared</span>'}${action}</div>`;
     }).join('');
@@ -982,6 +1005,8 @@ $('list').onclick = (e) => {
 };
 
 $('chatAgents').onclick = async (e) => {
+  const rename = e.target.closest('[data-rename]')?.dataset.rename;
+  if (rename) return renameAgent(rename);
   const id = e.target.closest('[data-ctx]')?.dataset.ctx;
   if (id) openContext(id);
 };
@@ -1073,6 +1098,8 @@ $('task').onclick = async (e) => {
     if (await post(`/api/tasks/${openTask}/join`, {})) await refresh();
   } else if (d.assign) {
     if (await post(`/api/tasks/${openTask}/agents`, { agent: $('assignAgent').dataset.value, assign: true })) await refresh();
+  } else if (d.rename) {
+    await renameAgent(d.rename);
   } else if (d.unassign) {
     if (!(await confirmAction(`Remove ${agentName(d.unassign)} from this task?`, 'Its chats keep their history', 'Remove'))) return;
     if (await post(`/api/tasks/${openTask}/agents`, { agent: d.unassign, assign: false })) await refresh();
