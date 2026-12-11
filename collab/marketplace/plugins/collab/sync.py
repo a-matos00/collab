@@ -550,6 +550,10 @@ def main() -> None:
     event = json.load(sys.stdin)
     collab_session = bool(os.environ.get("COLLAB_LAUNCHED") and event.get("session_id"))
     if args.mode == "prompt":
+        if str(event.get("prompt", "")).lstrip().startswith("/"):
+            # a slash command such as /resume is not work in this conversation: it neither links it to a task nor
+            # waits for one
+            return
         if local.lite() and event.get("session_id"):
             try:
                 local.call("POST", "/local/prompted", {"session": event["session_id"]}, timeout=SERVER_TIMEOUT_SECONDS)

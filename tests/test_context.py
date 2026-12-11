@@ -273,3 +273,19 @@ def test_ask_ai_reads_repositories_through_short_names(origin, tmp_path):
     run.mkdir()
     repos.link(run)
     assert git(run / "repo1", "rev-parse", "--show-toplevel") == str(spaced)
+
+
+@pytest.mark.parametrize("prompt, linked", [("/resume", False), ("  /resume 1234", False), ("fix the bug", True)])
+def test_a_slash_command_does_not_link_a_conversation(prompt, linked, monkeypatch):
+    import io
+
+    import local
+    calls = []
+    monkeypatch.setattr(local, "server_url", lambda: "https://collab.example.com")
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setattr(local, "call", lambda method, route, body=None, timeout=None: calls.append(route) or {})
+    monkeypatch.delenv("COLLAB_LAUNCHED", raising=False)
+    monkeypatch.setattr(sys, "argv", ["sync.py", "prompt"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "prompt": prompt})))
+    sync.main()
+    assert (calls == ["/local/prompted"]) is linked
