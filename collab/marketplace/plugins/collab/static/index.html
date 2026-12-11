@@ -125,7 +125,8 @@
   #chatsView { display: grid; grid-template-columns: 280px 1fr 280px; }
   body:not(.v-chats) #chatsView, body:not(.v-tasks) #tasksView, body:not(.v-agents) #agentsView { display: none; }
   #list { border-right: 1px solid var(--line); background: var(--sunken); padding: 8px; }
-  #view { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  #view { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; --chat-w: clamp(640px, 55vw, 1600px); --chat-pad: max(24px, calc((100% - var(--chat-w)) / 2 + 24px)); }
+  #chat > * { max-width: var(--chat-w); margin-inline: auto; }
   aside { border-left: 1px solid var(--line); background: var(--sunken); }
   @media (max-width: 1000px) {
     body { height: auto; }
@@ -152,7 +153,7 @@
   .ignore { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
   .ignore:hover { color: var(--text); }
 
-  .chat-head { display: flex; align-items: center; height: 48px; padding: 0 24px; gap: 12px; border-bottom: 1px solid var(--line); }
+  .chat-head { display: flex; align-items: center; height: 48px; padding: 0 var(--chat-pad, 24px); gap: 12px; border-bottom: 1px solid var(--line); }
   .chat-head:empty { display: none; }
   .chat-head .name { font-weight: 500; font-size: 16px; }
   .head-agent { display: flex; align-items: center; gap: 8px; font-size: 13px; }
@@ -201,7 +202,7 @@
   .md th { color: var(--muted); font-weight: 500; }
   .md a { color: var(--text); text-decoration-color: var(--faint); text-underline-offset: 2px; }
 
-  #bar { border-top: 1px solid var(--line); padding: 16px 24px; display: flex; gap: 8px; align-items: flex-end; }
+  #bar { border-top: 1px solid var(--line); padding: 16px var(--chat-pad); display: flex; gap: 8px; align-items: flex-end; }
   #bar:empty { display: none; }
   #bar textarea { flex: 1; }
   #bar .buttons { display: grid; gap: 8px; }
