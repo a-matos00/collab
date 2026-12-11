@@ -410,6 +410,13 @@ def test_the_whole_lite_flow_from_the_terminal(lite_world, monkeypatch, capsys):
         gateway("POST", "/local/prompted", {"session": session})
     t = loop.run_until_complete(my_task(ana, task["id"]))
     assert "a2" not in t["agents"]
+    # linked on their own, agents are numbered in the task until renamed in Claude Code (/rename)
+    names = {sid: x["name"] for sid, x in loop.run_until_complete(ana.call("GET", "/api/state"))["sessions"].items()}
+    assert (names["a1"], names["b1"]) == ("Refund flow 1", "Refund flow 2")
+    me[0] = ana
+    gateway("POST", "/api/sessions/a1/name", {"name": "Webhooks"})
+    me[0] = ben
+    assert loop.run_until_complete(ben.call("GET", "/api/state"))["sessions"]["a1"]["name"] == "Webhooks"
     # Claude Code reopened in the project: the same agent to teammates, with no second "works on" notice
     notices = lambda: sum(n["count"] for n in loop.run_until_complete(ben.call("GET", "/api/state"))["notifications"])
     before = notices()

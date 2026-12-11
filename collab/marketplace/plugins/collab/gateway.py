@@ -1408,6 +1408,18 @@ async def share_session(request: Request):
     return session_out(tid, out)
 
 
+@app.post("/api/sessions/{sid}/name")
+async def rename_session(sid: str, request: Request):
+    """A conversation renamed in Claude Code (/rename): its agent takes the name."""
+    name = str((await body(request)).get("name", "")).strip()
+    if not name:
+        fail(400, "name is required")
+    tid = await session_team(sid)
+    out = await gw.post(f"/api/sessions/{sid}/name", {"name": gw.enc(tid, name, "session", sid, "name")})
+    broadcast("update")
+    return session_out(tid, out)
+
+
 async def session_team(sid: str) -> str:
     tid = gw.session_team.get(sid)
     if not tid:
@@ -1453,7 +1465,9 @@ async def link_conversation(sid: str, key: str, name: str | None, folder: str | 
 
 
 async def link_to_task(sid: str, task: dict, name: str | None, folder: str | None) -> dict:
-    out = await link_task(sid, task["team"], task["id"], str(name or task["name"]), folder, task["name"])
+    # unnamed (linked on its own): the task's name and a number, until the developer names it with /rename
+    name = name or f"{task['name']} {len(task.get('agents', [])) + 1}"
+    out = await link_task(sid, task["team"], task["id"], str(name), folder, task["name"])
     return {**out, "key": task["name"]}
 
 

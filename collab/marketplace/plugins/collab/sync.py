@@ -155,6 +155,21 @@ def compacted(raw: bytes) -> bool:
     return False
 
 
+def custom_title(raw: bytes) -> str | None:
+    """The newest name the conversation was given in Claude Code (/rename), if any in raw."""
+    title = None
+    for line in raw.splitlines():
+        if b'"custom-title"' not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict) and entry.get("type") == "custom-title" and str(entry.get("customTitle", "")).strip():
+            title = str(entry["customTitle"]).strip()
+    return title
+
+
 def conversation_lines(raw: bytes, tools: dict) -> str:
     out = []
     for line in raw.decode("utf-8", errors="replace").splitlines():
@@ -341,6 +356,11 @@ class Sync:
         if status != 200:
             raise RuntimeError(f"upload: HTTP {status} {info.get('detail', '')}")
         self.state.update(offset=end, hash=prefix_hash(self.transcript, end), tools=tools)
+        title = custom_title(raw)
+        if title and title != self.state.get("title"):
+            status, _info = request("POST", f"/api/sessions/{self.session}/name", {"name": title})
+            if status == 200:
+                self.state["title"] = title
         self.save()
         return True
 

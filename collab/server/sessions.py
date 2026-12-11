@@ -117,6 +117,21 @@ async def end_membership(conn: AsyncConnection, tid: str, users: set[str]) -> No
                        .values(member=False, admin=False))
 
 
+class NameIn(BaseModel):
+    name: str
+
+
+@router.post("/api/sessions/{sid}/name")
+async def rename_session(sid: str, b: NameIn, c: Caller = Depends(caller)):
+    """A new name for the developer's own conversation (sealed by the laptop, like the first one)."""
+    async with db.transaction() as conn:
+        await own_session(conn, sid, c, lock=True)
+        await conn.execute(sa.update(db.sessions).where(S.id == sid).values(name=b.name))
+        s = await get_session(conn, sid)
+    await notify(s["team_id"])
+    return session_view(s)
+
+
 @router.post("/api/sessions/{sid}/unshare")
 async def unshare_session(sid: str, c: Caller = Depends(caller)):
     async with db.transaction() as conn:

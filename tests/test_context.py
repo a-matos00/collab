@@ -289,3 +289,12 @@ def test_a_slash_command_does_not_link_a_conversation(prompt, linked, monkeypatc
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "prompt": prompt})))
     sync.main()
     assert (calls == ["/local/prompted"]) is linked
+
+
+def test_the_name_given_with_rename_in_claude_code_is_read_from_the_transcript():
+    lines = [{"type": "user", "message": {"content": "hi"}},
+             {"type": "custom-title", "customTitle": "first", "sessionId": "s"},
+             {"type": "custom-title", "customTitle": "  Webhooks ", "sessionId": "s"}]
+    raw = "\n".join(json.dumps(x) for x in lines).encode()
+    assert sync.custom_title(raw) == "Webhooks"
+    assert sync.custom_title(b'{"type": "user"}') is None
