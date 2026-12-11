@@ -622,13 +622,25 @@ function renderChatView() {
     $('chatComment').placeholder = t.jira ? `Comment on ${t.jira.key} in Jira` : '';
     $('chatCommentForm').hidden = !t.jira;
 
-    // running conversations first; one whose Claude Code was closed says so instead of "publishing"
-    const order = [...t.agents].sort((x, y) => (agent(y)?.live ? 1 : 0) - (agent(x)?.live ? 1 : 0));
-    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = order.map((id) => {
+    // one row per person and project: Claude Code reopened in a project is the same agent, its newest conversation
+    // shown (a running one first); one whose Claude Code was closed says so instead of "publishing"
+    const groups = new Map();
+    for (const id of t.agents) {
+      const a = agent(id);
+      const key = `${a?.owner}|${a?.project || id}`;
+      const g = groups.get(key) || [];
+      g.push(id);
+      groups.set(key, g);
+    }
+    const rows = [...groups.values()].map((ids) => ({ id: ids.find((i) => agent(i)?.live) || ids[ids.length - 1], count: ids.length }))
+      .sort((x, y) => (agent(y.id)?.live ? 1 : 0) - (agent(x.id)?.live ? 1 : 0));
+    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = rows.map(({ id, count }) => {
       const a = agent(id);
       const stateText = !a?.shared ? 'not shared' : !a.live ? 'closed' : a.paused || paused(t) ? 'publishing paused' : 'publishing';
+      const label = a?.project ? a.project.split('/').filter(Boolean).pop() : agentName(id);
+      const more = count > 1 ? ` · ${count} conversations` : '';
       return `<div class="side-agent" data-ctx="${id}"><div class="head-agent">${dot(a?.live)}
-          <span class="ellipsis"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}</span></span></div></div>`;
+          <span class="ellipsis"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}${more}</span></span></div></div>`;
     }).join('') + addAgentRow(t);
   }
 }

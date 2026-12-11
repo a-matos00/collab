@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import contextvars
 import copy
+import functools
 import fcntl
 import html
 import json
@@ -1085,9 +1086,17 @@ def code_out(tid: str, sid: str, owner: str, context: dict | None) -> dict | Non
 def session_out(tid: str, s: dict) -> dict:
     gw.session_team[s["id"]] = tid
     gw.session_owner[s["id"]] = s["owner"]
+    folder = gw.dec(tid, s.get("folder"), "session", s["id"], "folder", author=s["owner"]) if s.get("folder") else None
     return {**s, "context": code_out(tid, s["id"], s["owner"], s.get("context")),
             "name": gw.dec(tid, s.get("name"), "session", s["id"], "name", author=s["owner"]),
-            "folder": gw.dec(tid, s.get("folder"), "session", s["id"], "folder", author=s["owner"]) if s.get("folder") else None}
+            "folder": folder, "project": project_of(folder)}
+
+
+@functools.lru_cache(maxsize=512)
+def project_of(folder: str | None) -> str | None:
+    """The project a conversation's folder belongs to (its git repository's top folder): conversations of one developer
+    in one project show as one agent, however often Claude Code is reopened there."""
+    return local.folder_key(folder) if folder and Path(folder).is_dir() else folder
 
 
 def notification_out(tid: str, n: dict) -> dict:
@@ -1449,11 +1458,13 @@ async def link_to_task(sid: str, task: dict, name: str | None, folder: str | Non
 
 
 async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None, shown: str) -> dict:
+    again = gw.lite and folder and await working_there(tid, task, folder)
     out = await gw.post("/api/sessions/link", {
         "id": sid, "task": task, "name": gw.enc(tid, name, "session", sid, "name"),
         "proof": gw.enc(tid, "assigned", "agent", f"{task}:{sid}", "assign"),
         "folder": gw.enc(tid, folder, "session", sid, "folder") if folder else None,
-        "notice": gw.notice(tid, "agent", task, f"{gw.me['name']}'s agent {name} works on {shown}")})
+        # Claude Code reopened in the same project is the same agent to teammates: no second "works on" notice
+        "notice": None if again else gw.notice(tid, "agent", task, f"{gw.me['name']}'s agent {name} works on {shown}")})
     gw.session_team[sid] = tid
     remember_session(sid, linked=True)
     if folder and gw.lite:
@@ -1462,6 +1473,19 @@ async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None
     in_background(sync_session(sid))
     broadcast("update")
     return {**out, "name": name, "url": f"http://127.0.0.1:{gw.port}/?task={task}"}
+
+
+async def working_there(tid: str, task: str, folder: str) -> bool:
+    """Whether one of this developer's conversations in the folder's project already works on the task."""
+    with contextlib.suppress(HTTPException):
+        s = await server_state(tid)
+        t = next((x for x in s["tasks"] if x["id"] == task), None)
+        here = project_of(folder)
+        for sid in (t or {}).get("agents", []):
+            x = s["sessions"].get(sid)
+            if x and x["owner"] == gw.me["id"] and session_out(tid, x)["project"] == here:
+                return True
+    return False
 
 
 async def my_tasks() -> list[dict]:

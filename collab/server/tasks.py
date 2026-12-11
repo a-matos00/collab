@@ -116,8 +116,9 @@ async def link_session(b: LinkIn, c: Caller = Depends(caller)):
         if not updated.rowcount:
             await conn.execute(sa.insert(db.task_agents).values(task_id=t["id"], session_id=b.id, proof=b.proof,
                                                                 added_at=time.time()))
-            await add_notification(conn, t["team_id"], await task_member_ids(conn, t["id"]), c.id, "agent",
-                                   task=t["id"], notice=b.notice)
+            if b.notice:  # none when the developer's agent in that project already works on the task
+                await add_notification(conn, t["team_id"], await task_member_ids(conn, t["id"]), c.id, "agent",
+                                       task=t["id"], notice=b.notice)
         await touch(conn, t)
     await notify(t["team_id"])
     return {"task": t["id"], "team": t["team_id"]}
