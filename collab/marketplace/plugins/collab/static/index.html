@@ -622,9 +622,11 @@ function renderChatView() {
     $('chatComment').placeholder = t.jira ? `Comment on ${t.jira.key} in Jira` : '';
     $('chatCommentForm').hidden = !t.jira;
 
-    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = t.agents.map((id) => {
+    // running conversations first; one whose Claude Code was closed says so instead of "publishing"
+    const order = [...t.agents].sort((x, y) => (agent(y)?.live ? 1 : 0) - (agent(x)?.live ? 1 : 0));
+    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = order.map((id) => {
       const a = agent(id);
-      const stateText = !a?.shared ? 'not shared' : a.paused || paused(t) ? 'publishing paused' : 'publishing';
+      const stateText = !a?.shared ? 'not shared' : !a.live ? 'closed' : a.paused || paused(t) ? 'publishing paused' : 'publishing';
       return `<div class="side-agent" data-ctx="${id}"><div class="head-agent">${dot(a?.live)}
           <span class="ellipsis"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}</span></span></div></div>`;
     }).join('') + addAgentRow(t);
