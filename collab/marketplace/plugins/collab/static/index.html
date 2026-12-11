@@ -366,7 +366,7 @@
 
 <dialog id="ctxDialog">
   <div id="ctx"></div>
-  <div class="dialog-buttons"><button class="btn" type="button" id="ctxClose">Close</button></div>
+  <div class="dialog-buttons"><button class="btn" type="button" id="ctxRename" hidden>Rename</button><button class="btn" type="button" id="ctxClose">Close</button></div>
 </dialog>
 
 <input type="file" id="fileInput" multiple hidden>
@@ -496,7 +496,6 @@ async function renameAgent(id) {
   const name = $('renameInput').value.trim();
   if (ok && name && name !== agentName(id) && await post(`/api/sessions/${id}/name`, { name })) await refresh();
 }
-const renameButton = (id) => `<button class="btn small" data-rename="${id}" title="Rename this agent">Rename</button>`;
 const dot = (live) => `<span class="dot${live ? ' live' : ''}" title="${live ? 'open on its owner\'s machine' : 'closed'}"></span>`;
 
 let state = null;
@@ -663,7 +662,7 @@ function renderChatView() {
       const label = a?.project ? a.project.split('/').filter(Boolean).pop() : agentName(id);
       const more = count > 1 ? ` · ${count} conversations` : '';
       return `<div class="side-agent" data-ctx="${id}"><div class="head-agent">${dot(a?.live)}
-          <span class="ellipsis grow"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}${more}</span></span>${a?.owner === me ? renameButton(id) : ''}</div></div>`;
+          <span class="ellipsis grow"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}${more}</span></span></div></div>`;
     }).join('') + addAgentRow(t);
   }
 }
@@ -770,7 +769,7 @@ function renderTask() {
     agents += `<div class="member">${user === me ? 'You' : esc(uname(user))}</div>`;
     agents += theirs.map((id) => {
       const action = user === me
-        ? `${renameButton(id)}<button class="btn small" data-unassign="${id}">Remove</button>`
+        ? `<button class="btn small" data-unassign="${id}">Remove</button>`
         : '';
       return `<div class="row">${dot(agent(id)?.live)}<span class="grow ellipsis ${user === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span>${agent(id)?.shared ? '' : '<span class="faint">Not shared</span>'}${action}</div>`;
     }).join('');
@@ -836,10 +835,17 @@ let ctxLoaded = { id: null, generation: null, chunks: 0, lastEnd: 0, data: '', i
 
 const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
+$('ctxRename').onclick = async () => {
+  await renameAgent(ctxOpen);
+  ctxRendered = '';
+  renderContext();
+};
+
 function openContext(id) {
   ctxOpen = id;
   ctxRendered = '';
   $('ctx').innerHTML = '';
+  $('ctxRename').hidden = state.sessions[id]?.owner !== me;  // only your own agents
   $('ctxDialog').showModal();
   loadContext();
 }
@@ -1005,8 +1011,6 @@ $('list').onclick = (e) => {
 };
 
 $('chatAgents').onclick = async (e) => {
-  const rename = e.target.closest('[data-rename]')?.dataset.rename;
-  if (rename) return renameAgent(rename);
   const id = e.target.closest('[data-ctx]')?.dataset.ctx;
   if (id) openContext(id);
 };
@@ -1098,8 +1102,6 @@ $('task').onclick = async (e) => {
     if (await post(`/api/tasks/${openTask}/join`, {})) await refresh();
   } else if (d.assign) {
     if (await post(`/api/tasks/${openTask}/agents`, { agent: $('assignAgent').dataset.value, assign: true })) await refresh();
-  } else if (d.rename) {
-    await renameAgent(d.rename);
   } else if (d.unassign) {
     if (!(await confirmAction(`Remove ${agentName(d.unassign)} from this task?`, 'Its chats keep their history', 'Remove'))) return;
     if (await post(`/api/tasks/${openTask}/agents`, { agent: d.unassign, assign: false })) await refresh();
