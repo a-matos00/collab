@@ -43,6 +43,28 @@ elif command -v uv >/dev/null 2>&1; then
   # installed before: bring it up to date, so pasting the line again is also how collab is upgraded
   uv tool install --force --quiet __SOURCE__ >/dev/null 2>&1 || true
 fi
+install_gh() {
+  # GitHub's gh tool, for the task's private repository: from GitHub's releases into ~/.local/bin, no sudo
+  os=linux; ext=tar.gz
+  [ "$(uname -s)" = Darwin ] && { os=macOS; ext=zip; }
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=amd64 ;;
+    arm64 | aarch64) arch=arm64 ;;
+    *) return 1 ;;
+  esac
+  v=$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
+  [ -n "$v" ] || return 1
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/gh.$ext" "https://github.com/cli/cli/releases/download/v$v/gh_${v}_${os}_${arch}.$ext" || return 1
+  if [ "$ext" = zip ]; then unzip -q "$tmp/gh.$ext" -d "$tmp"; else tar -xzf "$tmp/gh.$ext" -C "$tmp"; fi
+  mkdir -p "$HOME/.local/bin"
+  cp "$tmp"/gh_*/bin/gh "$HOME/.local/bin/gh"
+  rm -rf "$tmp"
+}
+if ! command -v gh >/dev/null 2>&1; then
+  echo "Installing GitHub's gh tool (for the task's repository)..."
+  install_gh || echo "Could not install gh; collab works without it, but code is not shared on GitHub."
+fi
 if [ -z "$link" ]; then
   echo "collab is installed. Join with: __CLI__ join LINK"
   exit 0
