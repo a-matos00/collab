@@ -628,7 +628,7 @@ function renderBar(t) {
 
 function renderChatView() {
   const t = selectedChat();
-  $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}${lite ? `<button class="btn small" type="button" data-members="${t.id}" style="margin-left:auto">Members</button>` : ''}` : '';
+  $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}${lite ? `<button class="btn small primary" type="button" data-members="${t.id}" data-invite="1" style="margin-left:auto">Invite</button><button class="btn small" type="button" data-members="${t.id}">Members</button>` : ''}` : '';
   const chat = $('chat');
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
   chat.innerHTML = t ? renderChat(t) : '';
@@ -787,7 +787,7 @@ function renderTask() {
 
   if (lite) {
     $('task').innerHTML = `
-      <div class="task-head"><h1>${esc(t.name)}</h1><button class="btn" data-members="1">Members</button><button class="btn" data-open-chat="1">Open chat</button></div>
+      <div class="task-head"><h1>${esc(t.name)}</h1><button class="btn primary" data-members="1" data-invite="1">Invite</button><button class="btn" data-members="1">Members</button><button class="btn" data-open-chat="1">Open chat</button></div>
       <div class="task-meta">Created by ${esc(t.createdBy)} · ${day(t.createdAt)} · ${t.members.map((u) => esc(uname(u))).join(', ')}</div>
       ${description}
       <div class="section"><div class="section-head">Contexts</div>${agents}</div>`;
@@ -1117,7 +1117,7 @@ $('task').onclick = async (e) => {
   } else if (d.openChat) {
     selectChat(openTask);
   } else if (d.members) {
-    openTeam(openTask);
+    openTeam(openTask, !!d.invite);
   }
 };
 
@@ -1180,11 +1180,12 @@ const UNRECOVERABLE = 'If every member loses their keys (all their laptops), the
 
 let teamTask = null;
 const scope = () => (teamTask ? { task: teamTask } : {});
-function openTeam(taskId = null) {
+async function openTeam(taskId = null, invite = false) {
   teamTask = taskId;
   $('teamBody').innerHTML = '<div class="faint">Loading…</div>';
   $('teamDialog').showModal();
-  renderTeam();
+  await renderTeam();
+  if (invite && $('inviteForm')) { $('inviteForm').scrollIntoView({ block: 'center' }); $('inviteFor')?.focus(); }
 }
 
 async function renderTeam() {
@@ -1336,8 +1337,8 @@ $('joinTaskForm').onsubmit = async (e) => {
   if (joined.task) selectChat(joined.task);
 };
 $('chatHead').addEventListener('click', (e) => {
-  const id = e.target.closest('[data-members]')?.dataset.members;
-  if (id) openTeam(id);
+  const b = e.target.closest('[data-members]');
+  if (b) openTeam(b.dataset.members, !!b.dataset.invite);
 });
 
 function showGate(kind, detail) {
