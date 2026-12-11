@@ -157,12 +157,12 @@ async def assign_agent(tid: str, b: TaskAgentIn, c: Caller = Depends(caller)):
         t = await member_task(conn, tid, c, lock=True)
         agent = await get_session(conn, b.agent)
         if agent["owner"] != c.id or agent["team_id"] != t["team_id"]:
-            raise HTTPException(403, "you can only assign your own agents of this team")
+            raise HTTPException(403, "you can only assign your own contexts of this team")
         members = await task_member_ids(conn, tid)
         here = TA.task_id == tid, TA.session_id == b.agent
         if b.assign:
             if not agent["shared"]:
-                raise HTTPException(400, "share the agent first")
+                raise HTTPException(400, "share the context first")
             if not b.proof:
                 raise HTTPException(400, "proof is required")
             if (await conn.execute(sa.update(db.task_agents).where(*here).values(proof=b.proof))).rowcount == 0:

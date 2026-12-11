@@ -20,15 +20,15 @@ READ_TOOLS = ["Read", "Grep", "Glob"]
 GIT_READ_COMMANDS = ("show", "diff", "ls-tree", "log")
 
 ASK_PROMPT = """You answer a developer's question about the work on a task that several developers build together, each
-with a Claude Code agent. You only read; you never change files.
+with Claude Code. You only read; you never change files.
 
-Below: the task; for each agent its condensed conversation (developer prompts, agent answers, one line per tool call,
+Below: the task; for each context (a linked Claude Code conversation) its condensed form (developer prompts, Claude's answers, one line per tool call,
 errors) and the pushed commit of the branch it works on, with that branch's changes; the task's chat. Answer from
 this material. Uncommitted and unpushed work is not in the code, only in the conversation.
-Each agent's code section names its repository's folder, inside your working folder. Read more code of a commit with
+Each context's code section names its repository's folder, inside your working folder. Read more code of a commit with
 `git -C <folder> show <commit>:<path>` and list its files with `git -C <folder> ls-tree -r --name-only <commit>`;
 run each git command on its own (loops, pipes, cd and && are refused).
-Name the agents and files your answer is based on. When the material does not answer the question, say so.
+Name the contexts and files your answer is based on. When the material does not answer the question, say so.
 Answer in English, concisely."""
 
 
@@ -49,7 +49,7 @@ def user_name(state: dict, uid: str) -> str:
 
 def describe(state: dict, sid: str) -> str:
     s = state["sessions"].get(sid)
-    return f'{user_name(state, s["owner"])}\'s agent "{s["name"]}"' if s else "a removed agent"
+    return f'{user_name(state, s["owner"])}\'s context "{s["name"]}"' if s else "a removed context"
 
 
 def newest(blocks: list[str], limit: int) -> tuple[list[str], int]:
@@ -102,7 +102,7 @@ def render_entry(record: dict) -> list[str]:
         return [f"[{'edited ' if role == 'edit' else ''}{text}]"]
     if role == "error":
         return [f"[error] {clip(text, TOOL_TEXT_CHARS)}"]
-    labels = {"developer": "developer", "agent": "agent", "summary": "summary of earlier conversation"}
+    labels = {"developer": "developer", "agent": "Claude", "summary": "summary of earlier conversation"}
     return [f"[{labels[role]}]\n{text}"] if role in labels else []
 
 
@@ -213,7 +213,7 @@ async def snapshot_commit(repo: Path, ctx: dict) -> str:
             return ctx["commit"]
         listed = (await git(repo, "ls-remote", MIRROR_REMOTE, ctx["ref"])).split()
     except FreshRunError as e:
-        raise FreshRunError(f"fetching {ctx['ref']} from {MIRROR_REMOTE} failed ({e}); the agent works in "
+        raise FreshRunError(f"fetching {ctx['ref']} from {MIRROR_REMOTE} failed ({e}); the context works in "
                             f"{ctx.get('remote')}")
     if listed and await has_commit(repo, listed[0]):
         return listed[0]

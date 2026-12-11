@@ -118,7 +118,7 @@ def script(link: str = "") -> str:
 
 
 AFTER = ("<li>Claude Code opens in that folder, already part of the task. From then on, use <b>claude</b> there as "
-         "you always do: your teammates' agents and yours share what they work on.</li>")
+         "you always do: your teammates' contexts and yours are shared in the task.</li>")
 
 
 def page(title: str, heading: str, command: str, steps: str, foot: str) -> HTMLResponse:

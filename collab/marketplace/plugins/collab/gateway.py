@@ -1933,7 +1933,7 @@ async def ask_task(task: str, request: Request):
         fail(400, "question is required")
     tid, _t = await task_of(task)
     try:
-        return {"answer": await ask(tid, task, question, f"{gw.me['name']}, through their agent")}
+        return {"answer": await ask(tid, task, question, f"{gw.me['name']}, through their Claude")}
     except fresh.FreshRunError as e:
         fail(502, str(e))
 

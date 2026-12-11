@@ -20,9 +20,9 @@ from Jira tickets; a conversation on a ticket's branch is shared to its task aut
 (condensed conversation and code snapshot) while the developer works. Each task has one chat for its members.
 
 Tools:
-- get_tasks: the tasks this developer is in: Jira ticket, description, agents, files.
+- get_tasks: the tasks this developer is in: Jira ticket, description, contexts, files.
 - ask_task: when your developer wants to know what teammates did, decided or built in a task, ask it here. A fresh,
-  read-only Claude answers from the context of all the task's agents; their conversations are not touched. Do not
+  read-only Claude answers from all the task's contexts; their conversations are not touched. Do not
   guess teammates' work.
 - get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
 - share_file / read_shared_file: files of a task, which are its Jira ticket's attachments.
@@ -36,9 +36,9 @@ conversation and code snapshot) to the task's members while the developer works.
 members.
 
 Tools:
-- get_tasks: the tasks this developer is in: name, description, members, agents.
+- get_tasks: the tasks this developer is in: name, description, members, contexts.
 - ask_task: when your developer wants to know what teammates did, decided or built in a task, ask it here. A fresh,
-  read-only Claude answers from the context of all the task's agents; their conversations are not touched. Do not
+  read-only Claude answers from all the task's contexts; their conversations are not touched. Do not
   guess teammates' work.
 - get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
 - set_task: share this conversation to one of the developer's tasks, by its name or task_id.
@@ -50,7 +50,7 @@ TASK_ID = {"type": "string", "description": "the task: its Jira ticket key (e.g.
 TOOLS = [
     {
         "name": "get_tasks",
-        "description": "The tasks this developer is in, with Jira ticket, description, agents (with whether they are "
+        "description": "The tasks this developer is in, with Jira ticket, description, contexts (with whether they are "
                        "live and publishing) and file names.",
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -58,7 +58,7 @@ TOOLS = [
         "name": "ask_task",
         "description": "Ask about the work in a task: what teammates did, decided or built. A fresh, read-only Claude "
                        "run on this machine answers from the context (conversations and code snapshots) of all the "
-                       "task's agents and returns the answer; it takes up to a few minutes. task_id may be left out when this "
+                       "task's contexts and returns the answer; it takes up to a few minutes. task_id may be left out when this "
                        "conversation works on one task.",
         "inputSchema": {
             "type": "object",
