@@ -660,8 +660,9 @@ function renderChatView() {
     if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = rows.map(({ id, count }) => {
       const a = agent(id);
       const stateText = !a?.shared ? 'not shared' : !a.live ? 'closed' : a.paused || paused(t) ? 'publishing paused' : 'publishing';
-      const label = a?.project ? a.project.split('/').filter(Boolean).pop() : agentName(id);
-      const more = count > 1 ? ` · ${count} conversations` : '';
+      const folder = a?.project ? a.project.split('/').filter(Boolean).pop() : '';
+      const label = agentName(id);
+      const more = (folder ? ` · ${folder}` : '') + (count > 1 ? ` · ${count} conversations` : '');
       return `<div class="side-agent" data-ctx="${id}"><div class="head-agent">${dot(a?.live)}
           <span class="ellipsis grow"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}${more}</span></span></div></div>`;
     }).join('') + addAgentRow(t);
