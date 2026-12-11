@@ -1,7 +1,7 @@
 {
   "name": "collab",
   "displayName": "Collab",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Share Claude Code conversations with your team, pair them, and chat between them",
   "author": {
     "name": "collab"

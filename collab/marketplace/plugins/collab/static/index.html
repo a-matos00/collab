@@ -312,7 +312,7 @@
 <body>
 <header>
   <span class="brand">collab</span>
-  <nav id="nav"><a href="#" data-view="chats">Chats</a><a href="#" data-view="tasks">Tasks</a><a href="#" data-view="agents">Agents</a></nav>
+  <nav id="nav"><a href="#" data-view="chats">Chats</a><a href="#" data-view="tasks">Tasks</a><a href="#" data-view="agents">Contexts</a></nav>
   <span id="error"></span>
   <span id="me"></span>
   <button class="btn small" type="button" id="teamOpen">Team</button>
@@ -336,7 +336,7 @@
   </div>
   <aside class="col">
     <div id="sideBlock" data-tab="files" hidden>
-      <nav id="sideTabs"><button type="button" data-tab="files">Files</button><button type="button" data-tab="comments">Comments</button><button type="button" data-tab="agents">Agents</button></nav>
+      <nav id="sideTabs"><button type="button" data-tab="files">Files</button><button type="button" data-tab="comments">Comments</button><button type="button" data-tab="agents">Contexts</button></nav>
       <div class="side-pane" data-pane="files">
         <div id="chatFiles"></div>
         <div class="add-file menu">
@@ -423,7 +423,7 @@
 
 <dialog id="renameDialog">
   <form method="dialog">
-    <div class="dialog-title">Rename agent</div>
+    <div class="dialog-title">Rename context</div>
     <div class="dialog-sub">Teammates see this name. In Claude Code, /rename does the same.</div>
     <input id="renameInput" maxlength="80" autocomplete="off">
     <div class="dialog-buttons">
@@ -514,7 +514,7 @@ async function post(route, body) {
 }
 
 const agent = (id) => state.sessions[id];
-const agentName = (id) => agent(id)?.name ?? 'removed agent';
+const agentName = (id) => agent(id)?.name ?? 'removed context';
 const task = (id) => state.tasks.find((t) => t.id === id);
 
 let showArchived = false;
@@ -598,7 +598,7 @@ function renderChat(t) {
     const body = e.ai ? `<div class="md">${md(e.text)}</div>` : `<div class="line-text">${esc(e.text)}</div>`;
     html += line(e.at, entryName(e), body, { cls: nameClass(e), sub });
   }
-  return entries.length ? html : '<div class="ctx-empty">No messages yet. Ask AI to have a fresh Claude on your machine answer from the context of all agents in this task.</div>';
+  return entries.length ? html : '<div class="ctx-empty">No messages yet. Ask AI to have a fresh Claude on your machine answer from all the contexts in this task.</div>';
 }
 
 let lastTarget = 'send';
@@ -613,7 +613,7 @@ function renderBar(t) {
     <textarea id="input" rows="2" placeholder="Message"></textarea>
     <div class="buttons">
       <button class="btn primary" data-target="send">Send${keys('Alt', 'K')}</button>
-      <button class="btn" data-target="ask" title="A fresh Claude on your machine answers from the context of all agents in this task">Ask AI${keys('Alt', 'J')}</button>
+      <button class="btn" data-target="ask" title="A fresh Claude on your machine answers from all the contexts in this task">Ask AI${keys('Alt', 'J')}</button>
     </div>`;
   const input = $('input');
   if (typed[t.id] !== undefined) input.value = typed[t.id];
@@ -671,7 +671,7 @@ function renderChatView() {
 
 function addAgentRow(t) {
   if (!t.members.includes(me) || t.agents.length) return '';
-  return `<div class="side-agent faint">No agents yet. In Claude Code started with collab, link a conversation to ${lite ? 'this task' : t.jira?.key ? esc(t.jira.key) : "this task's ticket"}.</div>`;
+  return `<div class="side-agent faint">No contexts yet. In Claude Code started with collab, link a conversation to ${lite ? 'this task' : t.jira?.key ? esc(t.jira.key) : "this task's ticket"}.</div>`;
 }
 
 const commentRows = (t) => t.comments.map((c) => `<div class="comment"><div class="who">${esc(c.author)} · ${day(c.createdAt)} ${time(c.createdAt)}</div><div class="prose">${esc(c.text)}</div></div>`).join('');
@@ -745,7 +745,7 @@ function renderTasks() {
     const fresh = !seen(t.id) && !t.members.includes(me) && !t.archived;
     return `<button class="card${t.id === openTask ? ' active' : ''}${fresh ? ' new' : ''}" data-task="${t.id}">
         <div class="card-name ellipsis">${esc(t.name)}${fresh ? '<span class="new-mark">New</span>' : ''}${t.archived ? '<span class="new-mark faint">Archived</span>' : ''}</div>
-        <div class="card-sub">${plural(t.members.length, 'member')} · ${plural(t.agents.length, 'agent')} · ${plural(t.chat.total, 'message')}</div>
+        <div class="card-sub">${plural(t.members.length, 'member')} · ${plural(t.agents.length, 'context')} · ${plural(t.chat.total, 'message')}</div>
       </button>`;
   }).join('');
 
@@ -790,7 +790,7 @@ function renderTask() {
       <div class="task-head"><h1>${esc(t.name)}</h1><button class="btn" data-members="1">Members</button><button class="btn" data-open-chat="1">Open chat</button></div>
       <div class="task-meta">Created by ${esc(t.createdBy)} · ${day(t.createdAt)} · ${t.members.map((u) => esc(uname(u))).join(', ')}</div>
       ${description}
-      <div class="section"><div class="section-head">Agents</div>${agents}</div>`;
+      <div class="section"><div class="section-head">Contexts</div>${agents}</div>`;
     return;
   }
   $('task').innerHTML = `
@@ -798,7 +798,7 @@ function renderTask() {
     ${jiraKey(t)}
     <div class="task-meta">Created by ${esc(t.createdBy)} · ${day(t.createdAt)} · ${t.members.map((u) => esc(uname(u))).join(', ')}</div>
     ${description}
-    <div class="section"><div class="section-head">Agents</div>${agents}</div>
+    <div class="section"><div class="section-head">Contexts</div>${agents}</div>
     <div class="section"><div class="section-head">Files${member ? '<button type="button" class="btn small" data-add-file="task">Upload</button>' : ''}</div>
       <div class="task-files">${fileRows(t, 0)}</div></div>
     ${t.jira ? `<div class="section"><div class="section-head">Jira comments<span class="count">${t.comments.length || ''}</span></div>

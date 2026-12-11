@@ -1292,7 +1292,7 @@ async def assign_agent(task: str, request: Request):
     out = await gw.post(f"/api/tasks/{task}/agents", {
         "agent": agent, "assign": bool(b.get("assign")),
         "proof": gw.enc(tid, "assigned", "agent", f"{task}:{agent}", "assign") if b.get("assign") else None,
-        "notice": gw.notice(tid, "agent", task, f"{gw.me['name']} {verb} agent {shown} "
+        "notice": gw.notice(tid, "agent", task, f"{gw.me['name']} {verb} context {shown} "
                                                 f"{'to' if b.get('assign') else 'from'} {task_name(tid, t)}")})
     broadcast("update")
     return task_out(tid, out)
@@ -1401,7 +1401,7 @@ async def share_session(request: Request):
     out = await gw.post("/api/sessions", {
         "id": sid, "team": tid, "name": gw.enc(tid, name, "session", sid, "name"),
         "folder": gw.enc(tid, b["folder"], "session", sid, "folder") if b.get("folder") else None,
-        "notice": gw.notice(tid, "agent", None, f"{gw.me['name']} shared agent {name}")})
+        "notice": gw.notice(tid, "agent", None, f"{gw.me['name']} shared context {name}")})
     await push_presence(again=True)
     in_background(sync_session(sid))
     broadcast("update")
@@ -1478,7 +1478,7 @@ async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None
         "proof": gw.enc(tid, "assigned", "agent", f"{task}:{sid}", "assign"),
         "folder": gw.enc(tid, folder, "session", sid, "folder") if folder else None,
         # Claude Code reopened in the same project is the same agent to teammates: no second "works on" notice
-        "notice": None if again else gw.notice(tid, "agent", task, f"{gw.me['name']}'s agent {name} works on {shown}")})
+        "notice": None if again else gw.notice(tid, "agent", task, f"{gw.me['name']}'s context {name} is linked to {shown}")})
     gw.session_team[sid] = tid
     remember_session(sid, linked=True)
     if folder and gw.lite:
@@ -2178,8 +2178,8 @@ async def upload_ticket(tid: str, cfg: dict, issue: dict, known: dict, members: 
                 notify("comment", f"{c['authorName'] or 'Someone'} commented on {key} in Jira",
                        [m for m in task_members if m != author], f"{{n}} comments on {key} in Jira")
         if old.get("done") != ticket["done"]:
-            notify("jira", f"{key} is done: publishing its agents' context is paused" if ticket["done"]
-                   else f"{key} was reopened: publishing its agents' context resumed")
+            notify("jira", f"{key} is done: publishing its contexts is paused" if ticket["done"]
+                   else f"{key} was reopened: publishing its contexts resumed")
     assignee = gw.member_of(tid, ticket["assignee"])
     join = [assignee] if assignee in members and assignee not in (current or {}).get("members", []) else []
     if join:
