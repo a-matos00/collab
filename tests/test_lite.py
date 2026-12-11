@@ -1,3 +1,4 @@
+import os
 import http.server
 import json
 import re
@@ -386,13 +387,13 @@ def test_the_whole_lite_flow_from_the_terminal(lite_world, monkeypatch, capsys):
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(lite_world / repo / "src"))
         return sync.session_start({"session_id": session, "source": "startup"}, False, launched=False)
 
-    one_command("ana-repo", [], ["Refund flow"])
+    one_command("ana-repo", [], ["Refund flow", "n"])  # n: not on GitHub, as the next test covers
     link = re.search(r"(collab-invite:\S+|https?://\S+/\S{16})", capsys.readouterr().out)[1]
     task = loop.run_until_complete(ana.call("GET", "/api/state"))["tasks"][0]
     assert task["name"] == "Refund flow" and started == [task["id"]]
 
     me[0] = ben
-    one_command("ben-repo", [link], [])
+    one_command("ben-repo", [link], ["n"])
     assert started[-1] == task["id"]
 
     for who, repo, session in ((ana, "ana-repo", "a1"), (ben, "ben-repo", "b1")):
@@ -402,3 +403,81 @@ def test_the_whole_lite_flow_from_the_terminal(lite_world, monkeypatch, capsys):
     assert {"a1", "b1"} <= set(t["agents"]) and len(t["members"]) == 2
     loop.close()
 
+
+def test_a_teammate_who_joins_gets_access_to_the_tasks_repository(lite_world, monkeypatch):
+    import github
+    added = []
+    monkeypatch.setattr(github, "add", lambda repo, user: added.append((repo, user)) or True)
+
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        await ana.call("POST", "/local/github", {"login": "ana-gh"})
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        await ana.call("POST", "/local/repo", {"task": task["id"], "repo": "ana-gh/refund-flow"})
+        await ben.call("POST", "/local/github", {"login": "ben-gh"})
+        link = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
+        await ben.call("POST", "/local/join", {"link": link})
+        assert (await ben.call("GET", "/local/repo", params={"task": task["id"]}))["repo"] == "ana-gh/refund-flow"
+        await ana.mod.grant_repo_access()  # what a server event (Ben joining) runs on Ana's laptop
+        await ana.mod.grant_repo_access()
+        assert added == [("ana-gh/refund-flow", "ben-gh")]
+
+    run(scenario())
+
+
+def test_commits_are_pushed_only_in_repositories_collab_made(tmp_path):
+    import subprocess as sp
+
+    import github
+    remote, work = tmp_path / "remote.git", tmp_path / "work"
+    sp.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    sp.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+    g = lambda *a: sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=work, check=True,
+                          capture_output=True, text=True).stdout.strip()
+    g("remote", "add", "origin", str(remote))
+    g("commit", "-q", "--allow-empty", "-m", "one")
+    assert not github.autopush(work)  # not asked for: nothing is pushed
+    g("config", github.AUTOPUSH, "true")
+    assert github.autopush(work)
+    assert not github.autopush(work)  # nothing new
+    (work / "draft.txt").write_text("not committed")
+    g("commit", "-q", "--allow-empty", "-m", "two")
+    assert github.autopush(work)
+    pushed = sp.run(["git", "log", "--format=%s", "main"], cwd=remote, capture_output=True, text=True).stdout.split()
+    assert pushed == ["two", "one"]
+    assert sp.run(["git", "ls-tree", "-r", "--name-only", "main"], cwd=remote, capture_output=True,
+                  text=True).stdout == ""
+
+
+
+def test_a_folder_becomes_a_private_repository_without_its_secrets(tmp_path, monkeypatch):
+    """github.create with a stand-in gh: GitHub is a local folder, reached through git's url rewriting."""
+    import subprocess as sp
+
+    import github
+    hub, bin_dir, folder = tmp_path / "hub", tmp_path / "bin", tmp_path / "Refund flow"
+    (hub / "me").mkdir(parents=True)
+    bin_dir.mkdir()
+    folder.mkdir()
+    (folder / "app.py").write_text("print('hi')\n")
+    (folder / ".env").write_text("SECRET=1\n")
+    fake = bin_dir / "gh"
+    fake.write_text(f"""#!/bin/sh
+# gh repo create NAME --private --source DIR --remote origin --push
+[ "$1 $2" = "repo create" ] || exit 1
+git init -q --bare "{hub}/me/$3.git"
+cd "$6" && git remote add origin "https://github.com/me/$3.git" && git push -q -u origin HEAD
+""")
+    fake.chmod(0o755)
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[url "{hub}/"]\n\tinsteadOf = https://github.com/\n[user]\n\tname = t\n\temail = t@t\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+    assert github.create(folder, folder.name) == "me/Refund-flow"
+    files = sp.run(["git", "ls-tree", "-r", "--name-only", "main"], cwd=hub / "me" / "Refund-flow.git",
+                   capture_output=True, text=True).stdout.split()
+    assert files == [".gitignore", "app.py"]  # .env stays out
+    assert github.repo_of(folder) == "me/Refund-flow"
+    assert sp.run(["git", "config", github.AUTOPUSH], cwd=folder, capture_output=True, text=True).stdout.strip() == "true"

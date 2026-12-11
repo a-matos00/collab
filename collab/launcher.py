@@ -368,6 +368,77 @@ def choose_folder_task(folder: Path) -> None:
         call("POST", "/local/folder", {"path": str(folder), "task": started_task})
 
 
+def github_ready() -> str | None:
+    """The developer's GitHub login, signing in to gh first when it is installed but signed out. None without gh."""
+    import github
+    if not github.installed():
+        note("To share code on GitHub, install its gh tool (https://cli.github.com) and run this again")
+        return None
+    user = github.login()
+    if not user and interactive():
+        if ask("Sign in to GitHub to share code? [Y/n]", required=False).lower() in ("", "y", "yes"):
+            subprocess.run(["gh", "auth", "login", "--web", "--git-protocol", "https"])
+            subprocess.run(["gh", "auth", "setup-git"], capture_output=True)
+            user = github.login()
+    if user:
+        call("POST", "/local/github", {"login": user})
+    return user
+
+
+def share_code(folder: Path, task: str) -> Path:
+    """Lite, when a folder was just linked to a task: its code goes to a private GitHub repository the task's members
+    can use. The creator's folder gets one (made and pushed for them); a teammate gets access and a clone. Returns the
+    folder Claude should start in."""
+    import github
+    mine = github.repo_of(folder)
+    shared = call("GET", f"/local/repo?task={urllib.parse.quote(task)}").get("repo")
+    if mine:
+        if not shared and github.login():
+            call("POST", "/local/repo", {"task": task, "repo": mine})
+            done(f"Teammates who join get access to github.com/{mine}")
+        return folder
+    if shared:
+        step("Code", f"the task's code is on github.com/{shared}")
+        if not github_ready():
+            return folder
+        note("Waiting for access to the repository…")
+        if not github.wait_for_access(shared):
+            note(f"No access yet: it is given when the task's creator has collab running. Run {local_cli()} here "
+                 "again then.")
+            return folder
+        target = folder if not any(folder.iterdir()) else folder / github.repo_name(shared.split("/")[-1])
+        if target.exists() and any(target.iterdir()):
+            note(f"{target} is not empty; clone github.com/{shared} yourself")
+            return folder
+        github.clone(shared, target)
+        done(f"Cloned github.com/{shared} into {target}")
+        call("POST", "/local/folder", {"path": str(target), "task": task})
+        return target
+    if not interactive():
+        return folder
+    step("Code", "teammates see your code once it is on GitHub")
+    if ask("Put this folder in a private GitHub repository and push it? [Y/n]", required=False).lower() not in (
+            "", "y", "yes"):
+        note("Not shared; your conversation still is")
+        return folder
+    if not github_ready():
+        return folder
+    try:
+        repo = github.create(folder, folder.name)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        problem(f"Could not create the repository: {e}")
+        return folder
+    call("POST", "/local/repo", {"task": task, "repo": repo})
+    done(f"Created github.com/{repo} (private) and pushed; your new commits are pushed as you work")
+    note("Teammates get access when they join")
+    return folder
+
+
+def local_cli() -> str:
+    import local
+    return local.CLI
+
+
 def prepare(given: str | None = None) -> None:
     """Set up collab, sign in and join, asking in the terminal for what is missing. given: an invite link to set up
     and join with, or (lite) the server's address, as the one-line install from the server's page passes them."""
@@ -860,7 +931,10 @@ def main() -> None:
             print(f"\n{styled('Done.', '1')} Open a terminal in your project folder and run "
                   f"{styled(local.CLI, '1')} there; after that, plain claude works in it too.")
             return
-        choose_folder_task(Path(local.folder_key(folder)))
+        folder = Path(local.folder_key(folder))
+        choose_folder_task(folder)
+        if started_task:
+            os.chdir(share_code(folder, started_task))
     if shown_steps:
         print(f"\n{styled('Starting Claude Code…', '2')}\n")
     os.environ["COLLAB_LAUNCHED"] = "1"

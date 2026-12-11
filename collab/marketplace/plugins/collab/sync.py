@@ -10,6 +10,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import github
 import local
 
 STATE_DIR = local.STATE / "sync"
@@ -348,6 +349,10 @@ class Sync:
         root = repo_root(self.project)
         if not root or not has_remote(root):
             return None
+        try:
+            github.autopush(root, push_env(root))
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log(f"{self.session}: pushing new commits failed ({e})")
         pushed = pushed_branch(root)
         if not pushed:
             return None

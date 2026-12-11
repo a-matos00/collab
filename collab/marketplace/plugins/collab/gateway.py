@@ -28,6 +28,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 import e2e
 import fresh
+import github
 import local
 import sync
 
@@ -101,6 +102,9 @@ class Gateway:
         self.local_sessions: dict[str, dict] = settings().get("localSessions", {})
         # lite: each project folder's task (None: the folder stays private), so a conversation started there is linked
         self.folder_tasks: dict[str, str | None] = settings().get("folderTasks", {})
+        self.team_repos: dict[str, str] = settings().get("teamRepos", {})  # a task's team -> owner/name on GitHub
+        self.repo_members: dict[str, list[str]] = settings().get("repoMembers", {})  # repo -> GitHub logins added
+        self.granting = asyncio.Lock()
         self.asking: set[str] = set()
         self.background: set[asyncio.Task] = set()
 
@@ -192,13 +196,15 @@ class Gateway:
     def open_view(self, tid: str, view: dict) -> None:
         for uid, u in view["users"].items():
             p = self.dec_json(tid, u.get("profile"), "profile", uid, "profile", None, uid) or {}
-            u.update(name=p.get("name") or uid, email=p.get("email", ""))
+            u.update(name=p.get("name") or uid, email=p.get("email", ""), github=p.get("github", ""),
+                     repo=p.get("repo", ""))
         view["labels"] = {d["id"]: self.dec(tid, d["label"], "device", d["id"], "label", author=d["user"])
                           for d in view["devices"] if d.get("label")}
 
     async def own_profile(self, tid: str, view: dict) -> None:
         me = self.me
-        profile = {"name": me["name"], "email": me.get("email", "")}
+        profile = {"name": me["name"], "email": me.get("email", ""), "github": me.get("github", ""),
+                   "repo": self.team_repos.get(tid, "")}
         mine = view["users"].get(me["id"], {})
         if {k: mine.get(k) for k in profile} == profile and self.device.id in view["labels"]:
             return
@@ -462,7 +468,12 @@ async def server_events() -> None:
                         event = line.removeprefix("event:").strip()
                     elif line.startswith("data:"):
                         data = line.removeprefix("data:").strip()
-                        broadcast("context", data) if event == "context" else broadcast("update")
+                        if event == "context":
+                            broadcast("context", data)
+                        else:
+                            broadcast("update")
+                            if gw.lite and gw.team_repos:
+                                in_background(grant_repo_access())
         except httpx.HTTPError as e:
             print(f"collab gateway: server events: {e}", file=sys.stderr, flush=True)
         gw.connected.clear()
@@ -1638,6 +1649,66 @@ async def folder_task(path: str):
         save_settings(folderTasks=gw.folder_tasks)
         return {"known": False, "task": None}
     return {"known": True, "task": task, "name": found["name"]}
+
+
+@app.post("/local/github")
+async def set_github(request: Request):
+    """The GitHub login of this developer: teammates' collab adds it to the repositories of tasks they share."""
+    login = str((await body(request)).get("login") or "").strip()
+    if login != gw.me.get("github", ""):
+        gw.session = {**gw.session, "user": {**gw.me, "github": login}}
+        gw.keychain.set("session", gw.session)
+        for tid in await team_ids():
+            with contextlib.suppress(HTTPException):
+                await gw.team(tid)
+    return {"github": login}
+
+
+@app.post("/local/repo")
+async def set_task_repo(request: Request):
+    """The GitHub repository of a task's code, made or found by this developer; its members get write access."""
+    b = await body(request)
+    task, repo = str(b.get("task") or ""), str(b.get("repo") or "")
+    tid, _t = await task_of(task)
+    gw.team_repos[tid] = repo
+    save_settings(teamRepos=gw.team_repos)
+    with contextlib.suppress(HTTPException):
+        await gw.team(tid)
+    await grant_repo_access()
+    return {"repo": repo}
+
+
+@app.get("/local/repo")
+async def task_repo(task: str):
+    """The task's GitHub repository, as a member's profile names it, and who shares it."""
+    tid, _t = await task_of(task)
+    t = await gw.team(tid)
+    for uid, u in t["view"]["users"].items():
+        if u.get("repo") and uid in t["view"]["members"]:
+            return {"repo": u["repo"], "by": u.get("name", "")}
+    return {"repo": None}
+
+
+async def grant_repo_access() -> None:
+    """Add the GitHub logins of the members of each task this developer has a repository for. Runs when the server
+    reports a change, such as a teammate joining, so they get access at once."""
+    if gw.granting.locked():
+        return
+    async with gw.granting:
+        for tid, repo in list(gw.team_repos.items()):
+            try:
+                t = await gw.team(tid)
+            except HTTPException:
+                continue
+            done = set(gw.repo_members.get(repo, []))
+            mine = gw.me.get("github", "")
+            for uid in t["view"]["members"]:
+                login = t["view"]["users"].get(uid, {}).get("github", "")
+                if login and login != mine and login not in done:
+                    if await asyncio.to_thread(github.add, repo, login):
+                        done.add(login)
+                        gw.repo_members[repo] = sorted(done)
+                        save_settings(repoMembers=gw.repo_members)
 
 
 @app.post("/local/folder")

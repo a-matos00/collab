@@ -345,6 +345,7 @@ def test_joining_with_a_link_sets_up_a_laptop_without_collab(monkeypatch):
     monkeypatch.setattr(local, "lite", lambda: True)
     monkeypatch.setattr(launcher, "is_project", lambda folder: True)
     monkeypatch.setattr(launcher, "choose_folder_task", linked.append)
+    monkeypatch.setattr(launcher, "started_task", None)
     monkeypatch.setattr(launcher.os, "execvp", lambda name, argv: started.append(argv))
     # the one-line install runs `collab-lite LINK`; `collab-lite join LINK` does the same
     for argv in (["collab-lite", link], ["collab-lite", "join", link]):
