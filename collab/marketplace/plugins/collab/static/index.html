@@ -669,13 +669,14 @@ function renderChatView() {
       g.push(id);
       groups.set(key, g);
     }
-    const rows = [...groups.values()].map((ids) => ({ id: ids.find((i) => agent(i)?.live) || ids[ids.length - 1], count: ids.length }))
+    const rows = [...groups.values()].map((ids) => ({ id: ids.find((i) => agent(i)?.live) || ids[ids.length - 1], count: ids.length, ids }))
       .sort((x, y) => (agent(y.id)?.live ? 1 : 0) - (agent(x.id)?.live ? 1 : 0));
-    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = rows.map(({ id, count }) => {
+    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = rows.map(({ id, count, ids }) => {
       const a = agent(id);
       const mine = a?.owner === me;
       const who = !a ? '' : mine ? 'You' : esc(uname(a.owner));
-      const folder = a?.project ? a.project.split('/').filter(Boolean).pop() : '';
+      const remote = [id, ...ids].map((i) => agent(i)?.context?.remote).find(Boolean);
+      const repo = remote ? remote.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).slice(-2).join('/') : '';
       const last = a ? (a.context?.updatedAt ?? a.registeredAt) : null;
       const status = !a ? 'Removed'
         : !a.shared ? 'Not shared: teammates cannot see it'
@@ -683,7 +684,7 @@ function renderChatView() {
         : `Claude Code is closed${last ? `, last shared ${day(last)} ${time(last)}` : ''}`;
       return `<div class="side-agent ctx-row" data-ctx="${id}" title="Show what it shared">
           <div class="head-agent">${dot(a?.live)}<span class="ellipsis grow ${mine ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span></div>
-          <div class="ctx-row-sub">By ${mine ? 'you' : who}${folder ? `, in the folder <b>${esc(folder)}</b>` : ''}${count > 1 ? ` · ${count} conversations` : ''}</div>
+          <div class="ctx-row-sub">By ${mine ? 'you' : who}${repo ? `, in the repository <b>${esc(repo)}</b>` : ''}${count > 1 ? ` · ${count} conversations` : ''}</div>
           <div class="ctx-row-sub">${status}</div></div>`;
     }).join('') + addAgentRow(t);
   }
