@@ -125,7 +125,7 @@
   #chatsView { display: grid; grid-template-columns: 280px 1fr 280px; }
   body:not(.v-chats) #chatsView, body:not(.v-tasks) #tasksView { display: none; }
   #list { border-right: 1px solid var(--line); background: var(--sunken); padding: 8px; }
-  #view { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; --chat-w: clamp(640px, 55vw, 1600px); --chat-pad: max(24px, calc((100% - var(--chat-w)) / 2 + 24px)); }
+  #view { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; --chat-w: clamp(640px, 55vw, 1600px); --chat-pad: max(24px, calc((100% - var(--chat-w)) / 2 + 24px)); }
   #chat > * { max-width: var(--chat-w); margin-inline: auto; }
   aside { border-left: 1px solid var(--line); background: var(--sunken); }
   @media (max-width: 1000px) {
@@ -157,6 +157,19 @@
 
   .chat-head { display: flex; align-items: center; height: 48px; padding: 0 var(--chat-pad, 24px); gap: 12px; border-bottom: 1px solid var(--line); }
   .chat-head:empty { display: none; }
+  body.lite #nav { display: none; }
+  #taskInfo { padding: 12px var(--chat-pad, 24px) 16px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; font-size: 13px; }
+  #taskInfo:empty, #taskInfo.closed > :not(.info-meta) { display: none; }
+  #taskInfo .prose { font-size: 14px; color: var(--text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  #taskInfo .prose.open { display: block; }
+  .info-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); }
+  .info-meta a { color: var(--text); }
+  .info-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
+  .doc-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); text-decoration: none; font-size: 12px; }
+  .doc-chip:hover { background: var(--raised); }
+  .doc-chip .faint { font-size: 11px; }
+  .link-btn { background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .link-btn:hover { color: var(--text); }
   .chat-head .name { font-weight: 500; font-size: 16px; }
   .head-agent { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .head-agent .grow { flex: 1; min-width: 0; }
@@ -338,6 +351,7 @@
   <div id="list" class="col"></div>
   <div id="view">
     <div class="chat-head" id="chatHead"></div>
+    <div id="taskInfo"></div>
     <div id="chat" class="col"></div>
     <div id="bar"></div>
   </div>
@@ -372,7 +386,7 @@
 
 <dialog id="ctxDialog">
   <div id="ctx"></div>
-  <div class="dialog-buttons"><button class="btn" type="button" id="ctxRename" hidden>Rename</button><button class="btn" type="button" id="ctxClose">Close</button></div>
+  <div class="dialog-buttons"><button class="btn" type="button" id="ctxRemove" hidden>Remove from task</button><button class="btn" type="button" id="ctxRename" hidden>Rename</button><button class="btn" type="button" id="ctxClose">Close</button></div>
 </dialog>
 
 <input type="file" id="fileInput" multiple hidden>
@@ -656,9 +670,38 @@ function renderBar(t) {
   };
 }
 
+// the task itself, above its chat: who made it, its repository, documents and description
+let infoClosed = false, descOpen = false;
+try { infoClosed = localStorage.getItem('collab.infoClosed') === '1'; } catch { /* no storage */ }
+function renderTaskInfo(t) {
+  const box = $('taskInfo');
+  if (!t || !lite) { box.innerHTML = ''; return; }
+  const docs = (t.docs ?? []).map((d) => `<a class="doc-chip" href="/api/tasks/${encodeURIComponent(t.id)}/doc?name=${encodeURIComponent(d.name)}" target="_blank" rel="noopener" title="${esc(d.name)}">${esc(d.name)}<span class="faint">${kb(d.size)}</span></a>`).join('');
+  const hasMore = t.description || docs;
+  const key = JSON.stringify([t.id, t.description, t.repo, t.docs, t.createdBy, infoClosed, descOpen]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.classList.toggle('closed', infoClosed);
+  box.innerHTML = `
+    <div class="info-meta"><span>Created by ${esc(t.createdBy ?? '')} · ${day(t.createdAt)}</span>
+      ${t.repo ? `<span>Repository <a href="https://github.com/${esc(t.repo)}" target="_blank" rel="noopener">${esc(t.repo)}</a></span>` : ''}
+      ${hasMore ? `<button class="link-btn" type="button" data-info-toggle>${infoClosed ? 'Show details' : 'Hide details'}</button>` : ''}</div>
+    ${t.description ? `<div class="prose${descOpen ? ' open' : ''}" data-desc title="Click to show all">${esc(t.description)}</div>` : ''}
+    ${docs ? `<div class="info-row">${docs}</div>` : ''}`;
+}
+$('taskInfo').addEventListener('click', (e) => {
+  if (e.target.closest('[data-info-toggle]')) {
+    infoClosed = !infoClosed;
+    try { localStorage.setItem('collab.infoClosed', infoClosed ? '1' : '0'); } catch { /* no storage */ }
+  } else if (e.target.closest('[data-desc]')) descOpen = !descOpen;
+  else return;
+  renderTaskInfo(selectedChat());
+});
+
 function renderChatView() {
   const t = selectedChat();
   $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}${lite ? `<button class="btn small primary" type="button" data-members="${t.id}" data-invite="1" style="margin-left:auto">Invite</button><button class="btn small" type="button" data-members="${t.id}">Members</button>` : ''}` : '';
+  renderTaskInfo(t);
   const chat = $('chat');
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
   chat.innerHTML = t ? renderChat(t) : '';
@@ -868,7 +911,7 @@ function openContext(id) {
   ctxOpen = id;
   ctxRendered = '';
   $('ctx').innerHTML = '';
-  $('ctxRename').hidden = state.sessions[id]?.owner !== me;  // only your own agents
+  $('ctxRename').hidden = $('ctxRemove').hidden = state.sessions[id]?.owner !== me;  // only your own contexts
   $('ctxDialog').showModal();
   loadContext();
 }
@@ -982,6 +1025,8 @@ $('notifList').onclick = (e) => {
 };
 
 function render() {
+  if (lite && view !== 'chats') { view = 'chats'; document.body.className = 'v-chats'; }  // lite: one screen, tasks are chats
+  document.body.classList.toggle('lite', lite);
   renderNotifications();
   renderNav();
   if (view === 'chats') { renderList(); renderChatView(); }
@@ -1146,6 +1191,11 @@ $('task').onclick = async (e) => {
 };
 
 $('ctxClose').onclick = () => $('ctxDialog').close();
+$('ctxRemove').onclick = async () => {
+  const id = ctxOpen, t = state.tasks.find((x) => x.agents.includes(id) && x.id === selected) || state.tasks.find((x) => x.agents.includes(id));
+  if (!t || !(await confirmAction(`Remove ${agentName(id)} from ${t.name}?`, 'The task stops showing it; the chat keeps its history', 'Remove'))) return;
+  if (await post(`/api/tasks/${t.id}/agents`, { agent: id, assign: false })) { $('ctxDialog').close(); await refresh(); }
+};
 $('ctxDialog').onclose = () => { ctxOpen = null; };
 
 
