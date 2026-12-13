@@ -788,8 +788,8 @@ async def create_task(request: Request):
         dname, text = str((d or {}).get("name") or "").strip(), str((d or {}).get("text") or "")
         if dname and text.strip():
             docs.append({"name": Path(dname).name, "text": text})
-    if len(docs) > MAX_TASK_DOCS or sum(len(d["text"]) for d in docs) > MAX_TASK_DOC_CHARS:
-        fail(400, f"at most {MAX_TASK_DOCS} files and {MAX_TASK_DOC_CHARS // 1000} KB of text in all")
+    if sum(len(d["text"]) for d in docs) > MAX_TASK_DOC_CHARS:
+        fail(400, f"the documents are too big: at most {MAX_TASK_DOC_CHARS // 1000} KB of text in all")
     out = await make_task(name, str(b.get("description") or "").strip(), repo, docs)
     if repo:
         gw.team_repos[out["team"]] = repo
@@ -800,7 +800,7 @@ async def create_task(request: Request):
     return out
 
 
-MAX_TASK_DOCS, MAX_TASK_DOC_CHARS = 10, 200_000
+MAX_TASK_DOC_CHARS = 200_000
 
 
 async def make_task(name: str, description: str = "", repo: str = "", docs: list | None = None) -> dict:

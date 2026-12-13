@@ -1320,7 +1320,8 @@ document.addEventListener('submit', async (e) => {
 });
 
 $('newTaskDocs').onchange = () => {
-  $('newTaskDocList').textContent = [...$('newTaskDocs').files].map((f) => `${f.name} (${kb(f.size)})`).join(', ');
+  const files = [...$('newTaskDocs').files], total = files.reduce((n, f) => n + f.size, 0);
+  $('newTaskDocList').textContent = files.length ? `${files.map((f) => f.name).join(', ')} · ${kb(total)} of 200 KB` : '';
 };
 const openNewTask = () => {
   $('newTaskError').textContent = $('newTaskDocList').textContent = ''; $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };

@@ -471,7 +471,7 @@ def test_a_task_made_with_a_repository_and_a_spec_gives_both_to_ask_ai(lite_worl
         monkeypatch.setattr(ana.mod.fresh, "run_claude", fake_claude)
         monkeypatch.setattr(ana.mod.fresh, "repo_text", fake_repo_text)
         await ana.call("POST", "/api/tasks", {"name": "x", "repo": "not a repository"}, expect=400)
-        await ana.call("POST", "/api/tasks", {"name": "x", "docs": [{"name": f"{i}.md", "text": "a"} for i in range(11)]},
+        await ana.call("POST", "/api/tasks", {"name": "x", "docs": [{"name": f"{i}.md", "text": "a" * 50_000} for i in range(5)]},
                        expect=400)
         spec = "# Refunds\nRefunds over 500 EUR need a second approval."
         task = await ana.call("POST", "/api/tasks", {
