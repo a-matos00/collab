@@ -9,6 +9,7 @@ import re
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
+from . import landing
 from .config import CONFIG, INVITE_ALPHABET
 
 router = APIRouter()
@@ -138,12 +139,17 @@ async def install_script():
 
 @router.get("/")
 async def start_page():
-    """A lite server's address opened in a browser: the one line that sets a laptop up and starts a task."""
+    """A lite server's address opened in a browser: a landing page around the one line that starts a task."""
     if not CONFIG.lite:
         raise HTTPException(404, "not found")
-    return page("Start on collab", "Start a task on collab", f"curl -fsSL {CONFIG.public_url}/install.sh | sh",
-                "<li>It asks for your name and what you are working on, and gives you a link to send to a "
-                "teammate.</li>" + AFTER, "<p>Teammates you send the link to join with one line too.</p>")
+    return HTMLResponse(landing.landing(f"curl -fsSL {CONFIG.public_url}/install.sh | sh"), headers=HEADERS)
+
+
+@router.get("/how")
+async def how_page():
+    if not CONFIG.lite:
+        raise HTTPException(404, "not found")
+    return HTMLResponse(landing.how(f"curl -fsSL {CONFIG.public_url}/install.sh | sh"), headers=HEADERS)
 
 
 @router.get("/{code}")
