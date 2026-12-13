@@ -190,6 +190,8 @@
   .line.system .line-text { font-size: 13px; }
   .unread-divider { display: flex; align-items: center; gap: 12px; padding: 8px 24px; color: var(--accent); font-size: 12px; line-height: 16px; }
   .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--accent-line); }
+  .day-divider { display: flex; align-items: center; gap: 12px; padding: 12px 24px 4px; color: var(--faint); font-size: 12px; line-height: 16px; }
+  .day-divider::before, .day-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 
   .md { overflow-wrap: anywhere; }
   .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
@@ -452,6 +454,13 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const time = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+const dayKey = (t) => new Date(t * 1000).toDateString();
+function dayLabel(t) {
+  const d = new Date(t * 1000), now = new Date();
+  if (d.toDateString() === now.toDateString()) return 'Today';
+  if (d.toDateString() === new Date(now - 864e5).toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
 const md = (s) => (window.marked && window.DOMPurify)
   ? DOMPurify.sanitize(marked.parse(String(s ?? '')))
   : `<div class="line-text">${esc(s)}</div>`;
@@ -591,7 +600,9 @@ function renderChat(t) {
   const { offset, entries } = chatEntries(t);
   const firstUnread = divider.count ? entries.findIndex((e, i) => offset + i >= divider.at && fromOthers(e)) : -1;
   let html = offset ? `<div class="earlier"><button class="btn small" type="button" data-earlier="${t.id}">Show earlier messages (${offset})</button></div>` : '';
+  let lastDay = null;
   for (const [i, e] of entries.entries()) {
+    if (e.at && dayKey(e.at) !== lastDay) { lastDay = dayKey(e.at); html += `<div class="day-divider">${dayLabel(e.at)}</div>`; }
     if (i === firstUnread) html += `<div class="unread-divider">${divider.count} unread ${divider.count === 1 ? 'message' : 'messages'}</div>`;
     let sub = e.ask ? `for ${e.by === me ? 'your' : 'their'} AI` : '';
     if (e.ask && ASK_STATUS[e.status]) sub += ` · ${ASK_STATUS[e.status]}${e.status === 'failed' && e.error ? `: ${e.error}` : ''}`;
