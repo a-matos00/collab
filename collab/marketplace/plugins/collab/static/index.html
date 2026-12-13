@@ -158,6 +158,7 @@
   .chat-head .name { font-weight: 500; font-size: 16px; }
   .head-agent { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .head-agent .grow { flex: 1; min-width: 0; }
+  .ctx-row-sub { display: flex; gap: 12px; margin: 2px 0 0 14px; font-size: 12px; line-height: 16px; color: var(--faint); min-width: 0; }
 
   #sideTabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
   #sideTabs button { flex: 1; height: 32px; background: none; border: 0; border-radius: 8px; color: var(--muted); cursor: pointer; }
@@ -673,9 +674,10 @@ function renderChatView() {
       const stateText = !a?.shared ? 'not shared' : !a.live ? 'closed' : a.paused || paused(t) ? 'publishing paused' : 'publishing';
       const folder = a?.project ? a.project.split('/').filter(Boolean).pop() : '';
       const label = agentName(id);
-      const more = (folder ? ` · ${folder}` : '') + (count > 1 ? ` · ${count} conversations` : '');
-      return `<div class="side-agent" data-ctx="${id}"><div class="head-agent">${dot(a?.live)}
-          <span class="ellipsis grow"><span class="${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span> <span class="faint">${esc(a ? uname(a.owner) : '')} · ${stateText}${more}</span></span></div></div>`;
+      const more = count > 1 ? `${count} conversations` : '';
+      return `<div class="side-agent" data-ctx="${id}">
+          <div class="head-agent">${dot(a?.live)}<span class="ellipsis grow ${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span><span class="faint">${stateText}</span></div>
+          <div class="ctx-row-sub"><span>${esc(a ? uname(a.owner) : '')}</span>${folder ? `<span class="ellipsis" title="${esc(a.project)}">${esc(folder)}</span>` : ''}${more ? `<span>${more}</span>` : ''}</div></div>`;
     }).join('') + addAgentRow(t);
   }
 }
