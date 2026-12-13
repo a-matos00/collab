@@ -161,7 +161,6 @@
   .ctx-row-sub { margin: 2px 0 0 14px; font-size: 12px; line-height: 16px; color: var(--faint); overflow-wrap: anywhere; }
   .ctx-row-sub b { font-weight: 500; color: var(--muted); }
   .ctx-row { cursor: pointer; } .ctx-row:hover { background: var(--panel); }
-  .ctx-intro { padding: 4px 16px 12px; font-size: 12px; line-height: 16px; color: var(--muted); border-bottom: 1px solid var(--line); }
 
   #sideTabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
   #sideTabs button { flex: 1; height: 32px; background: none; border: 0; border-radius: 8px; color: var(--muted); cursor: pointer; }
@@ -672,8 +671,7 @@ function renderChatView() {
     }
     const rows = [...groups.values()].map((ids) => ({ id: ids.find((i) => agent(i)?.live) || ids[ids.length - 1], count: ids.length }))
       .sort((x, y) => (agent(y.id)?.live ? 1 : 0) - (agent(x.id)?.live ? 1 : 0));
-    const intro = `<div class="ctx-intro">A context is a Claude Code conversation linked to this task. What it does is shared with everyone here, and Ask AI reads all of them. Click one to see what it shared.</div>`;
-    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = intro + rows.map(({ id, count }) => {
+    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = rows.map(({ id, count }) => {
       const a = agent(id);
       const mine = a?.owner === me;
       const who = !a ? '' : mine ? 'You' : esc(uname(a.owner));
