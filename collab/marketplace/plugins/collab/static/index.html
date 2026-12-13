@@ -702,7 +702,7 @@ $('taskInfo').addEventListener('click', (e) => {
 
 function renderChatView() {
   const t = selectedChat();
-  $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}${lite ? `<button class="btn small primary" type="button" data-members="${t.id}" data-invite="1" style="margin-left:auto">Invite</button><button class="btn small" type="button" data-members="${t.id}">Members</button>` : ''}` : '';
+  $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}${lite ? `<button class="btn small" type="button" data-members="${t.id}" style="margin-left:auto">Members</button>` : ''}` : '';
   renderTaskInfo(t);
   const chat = $('chat');
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
@@ -866,7 +866,7 @@ function renderTask() {
 
   if (lite) {
     $('task').innerHTML = `
-      <div class="task-head"><h1>${esc(t.name)}</h1><button class="btn primary" data-members="1" data-invite="1">Invite</button><button class="btn" data-members="1">Members</button><button class="btn" data-open-chat="1">Open chat</button></div>
+      <div class="task-head"><h1>${esc(t.name)}</h1><button class="btn" data-members="1">Members</button><button class="btn" data-open-chat="1">Open chat</button></div>
       <div class="task-meta">Created by ${esc(t.createdBy)} · ${day(t.createdAt)} · ${t.members.map((u) => esc(uname(u))).join(', ')}</div>
       ${description}
       <div class="section"><div class="section-head">Contexts</div>${agents}</div>`;
