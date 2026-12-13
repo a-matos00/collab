@@ -158,7 +158,7 @@
   .chat-head .name { font-weight: 500; font-size: 16px; }
   .head-agent { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .head-agent .grow { flex: 1; min-width: 0; }
-  .ctx-row-sub { margin: 2px 0 0 14px; font-size: 12px; line-height: 16px; color: var(--faint); overflow-wrap: anywhere; }
+  .ctx-row-sub { margin: 2px 0 0; font-size: 12px; line-height: 16px; color: var(--faint); overflow-wrap: anywhere; }
   .ctx-row-sub b { font-weight: 500; color: var(--muted); }
   .ctx-row { cursor: pointer; } .ctx-row:hover { background: var(--panel); }
 
@@ -677,15 +677,9 @@ function renderChatView() {
       const who = !a ? '' : mine ? 'You' : esc(uname(a.owner));
       const remote = [id, ...ids].map((i) => agent(i)?.context?.remote).find(Boolean);
       const repo = remote ? remote.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).slice(-2).join('/') : '';
-      const last = a ? (a.context?.updatedAt ?? a.registeredAt) : null;
-      const status = !a ? 'Removed'
-        : !a.shared ? 'Not shared: teammates cannot see it'
-        : a.live ? (a.paused || paused(t) ? 'Claude Code is open, sharing is paused' : 'Claude Code is open and sharing as it works')
-        : `Claude Code is closed${last ? `, last shared ${day(last)} ${time(last)}` : ''}`;
       return `<div class="side-agent ctx-row" data-ctx="${id}" title="Show what it shared">
-          <div class="head-agent">${dot(a?.live)}<span class="ellipsis grow ${mine ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span></div>
-          <div class="ctx-row-sub">By ${mine ? 'you' : who}${repo ? `, in the repository <b>${esc(repo)}</b>` : ''}${count > 1 ? ` · ${count} conversations` : ''}</div>
-          <div class="ctx-row-sub">${status}</div></div>`;
+          <div class="head-agent"><span class="ellipsis grow ${mine ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span></div>
+          <div class="ctx-row-sub">By ${mine ? 'you' : who}${repo ? `, in the repository <b>${esc(repo)}</b>` : ''}${count > 1 ? ` · ${count} conversations` : ''}</div></div>`;
     }).join('') + addAgentRow(t);
   }
 }
