@@ -547,13 +547,15 @@ const entryName = (e) => (e.ai ? (e.by === me ? 'Your AI' : `${uname(e.by)}'s AI
 const newTaskButton = () => (lite ? `<button class="new-task" type="button" data-new-task title="New task"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>New task</button>` : '');
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new-task]')) openNewTask(); });
 
+const memberNames = (t) => [...t.members].sort((a, b) => (b === me) - (a === me)).map((u) => (u === me ? 'You' : esc(uname(u)))).join(', ');
+
 function renderList() {
   const chats = myChats().sort((a, b) => lastAt(b) - lastAt(a));
   $('list').innerHTML = newTaskButton() + (chats.map((t) => {
     const unread = unreadIn(t);
     return `<button class="pair${t.id === selected ? ' selected' : ''}${unread ? ' new' : ''}" data-id="${t.id}">
         <div class="pair-top"><span class="pair-name ellipsis">${esc(t.name)}</span>${unread ? `<span class="unread-mark">${unread}</span>` : ''}</div>
-        <div class="pair-sub"><span class="ellipsis">${t.jira ? `${esc(t.jira.key)} · ` : ''}${plural(t.members.length, 'member')} · ${time(lastAt(t))}</span></div>
+        <div class="pair-sub"><span class="ellipsis">${t.jira ? `${esc(t.jira.key)} · ` : ''}${memberNames(t)}</span></div>
       </button>`;
   }).join('') || `<div class="agent-empty" style="padding:8px">${lite ? 'No tasks yet. Create one with the + button, or join one with an invite link.' : 'No tasks yet. Tasks come from the team\'s Jira tickets.'}</div>`);
 }
@@ -763,7 +765,7 @@ function renderTasks() {
     const fresh = !seen(t.id) && !t.members.includes(me) && !t.archived;
     return `<button class="card${t.id === openTask ? ' active' : ''}${fresh ? ' new' : ''}" data-task="${t.id}">
         <div class="card-name ellipsis">${esc(t.name)}${fresh ? '<span class="new-mark">New</span>' : ''}${t.archived ? '<span class="new-mark faint">Archived</span>' : ''}</div>
-        <div class="card-sub">${plural(t.members.length, 'member')} · ${plural(t.agents.length, 'context')} · ${plural(t.chat.total, 'message')}</div>
+        <div class="card-sub ellipsis">${memberNames(t)}</div>
       </button>`;
   }).join('');
 
