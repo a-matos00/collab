@@ -37,6 +37,8 @@ CONFIG_FILE = STATE / "config.json"
 GATEWAY_FILE = STATE / "gateway.json"
 TOKEN_FILE = STATE / "local-token"
 LOG_FILE = STATE / "gateway.log"
+# links this device created, so they can be copied again until used; only readable by this user
+INVITE_LINKS_FILE = STATE / "invite-links.json"
 PLUGIN_DIR = Path(__file__).parent
 
 

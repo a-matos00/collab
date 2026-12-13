@@ -877,7 +877,17 @@ async def team_info(team: str | None = None, task: str | None = None):
 def invite_out(tid: str, view: dict, i: dict) -> dict:
     by = next((d["user"] for d in view["devices"] if d["id"] == i["by"]), None)
     return {k: i[k] for k in ("id", "createdAt", "expiresAt")} | {
-        "by": gw.name(tid, by), "email": gw.dec(tid, i["emailSeal"], "invite", i["id"], "email", author=by)}
+        "by": gw.name(tid, by), "email": gw.dec(tid, i["emailSeal"], "invite", i["id"], "email", author=by),
+        "link": local.read_json(local.INVITE_LINKS_FILE).get(i["id"])}
+
+
+def remember_invite_link(iid: str, link: str | None) -> None:
+    links = local.read_json(local.INVITE_LINKS_FILE)
+    if link:
+        links[iid] = link
+    else:
+        links.pop(iid, None)
+    local.write_private(local.INVITE_LINKS_FILE, json.dumps(links))
 
 
 async def team_of(team: str | None, task: str | None) -> str:
@@ -908,6 +918,7 @@ async def create_invite(request: Request):
     inv = await gw.post(f"/api/teams/{tid}/invites", {
         "id": iid, "email": None if gw.lite else email, "emailSeal": seal, "locked": locked, "keyVersion": version,
         "signature": signature})
+    remember_invite_link(iid, link)
     broadcast("update")
     return {"link": link, "email": email,
             "expiresAt": inv["expiresAt"]}
@@ -917,6 +928,7 @@ async def create_invite(request: Request):
 async def cancel_invite(iid: str, team: str | None = None, task: str | None = None):
     tid = await team_of(team, task)
     await gw.api("DELETE", f"/api/teams/{tid}/invites/{iid}")
+    remember_invite_link(iid, None)
     broadcast("update")
     return {"cancelled": True}
 
