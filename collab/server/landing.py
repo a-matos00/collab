@@ -229,6 +229,9 @@ def how(command: str) -> str:
   <li><h3>Work with <span class="k">claude</span> as usual</h3>
     <p>Claude Code opens in the folder, already part of the task. After your first message the conversation becomes a
     context of the task. Name it with <span class="k">/rename</span> in Claude Code, or from its popup in the chat.</p></li>
+  <li><h3>More tasks, with their specs</h3>
+    <p>In the app, the <b>+ New task</b> button makes another task. Give it a GitHub repository and attach documents
+    such as a functional spec as text or Markdown. Ask AI reads both.</p></li>
   <li><h3>Chat and ask</h3>
     <p>The chat page shows the task's messages and contexts. Click a context to see what it shared. Press <b>Ask AI</b>
     to have a fresh Claude answer from all the contexts in the task.</p></li>

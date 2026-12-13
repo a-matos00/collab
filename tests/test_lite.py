@@ -452,6 +452,48 @@ def test_a_teammate_who_joins_gets_access_to_the_tasks_repository(lite_world, mo
     run(scenario())
 
 
+def test_a_task_made_with_a_repository_and_a_spec_gives_both_to_ask_ai(lite_world, monkeypatch):
+    import github
+    monkeypatch.setattr(github, "add", lambda repo, user: True)
+    prompts, repos_read = [], []
+
+    async def fake_claude(prompt, cwd, config_dir, repos=()):
+        prompts.append(prompt)
+        return "refunds over 500 EUR need a second approval"
+
+    async def fake_repo_text(repos, repo):
+        repos_read.append(repo)
+        return f"\nRepository: github.com/{repo}, repository folder repo1, default branch at commit abc123"
+
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        monkeypatch.setattr(ana.mod.fresh, "run_claude", fake_claude)
+        monkeypatch.setattr(ana.mod.fresh, "repo_text", fake_repo_text)
+        await ana.call("POST", "/api/tasks", {"name": "x", "repo": "not a repository"}, expect=400)
+        await ana.call("POST", "/api/tasks", {"name": "x", "docs": [{"name": f"{i}.md", "text": "a"} for i in range(11)]},
+                       expect=400)
+        spec = "# Refunds\nRefunds over 500 EUR need a second approval."
+        task = await ana.call("POST", "/api/tasks", {
+            "name": "Refund flow", "repo": "https://github.com/acme/shop.git",
+            "docs": [{"name": "specs/refunds.md", "text": spec}, {"name": "empty.txt", "text": "  "}]})
+        link = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
+        await ben.call("POST", "/local/join", {"link": link})
+
+        t = await my_task(ben, task["id"])
+        assert t["repo"] == "acme/shop" and t["docs"] == [{"name": "refunds.md", "size": len(spec)}]
+        assert "text" not in t["docs"][0]  # the state carries names only; the text is read on demand
+        doc = await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "refunds.md"})
+        assert doc.text == spec
+        await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "other.md"}, expect=404)
+
+        got = await ana.call("POST", f"/api/tasks/{task['id']}/ask", {"question": "when is a second approval needed?"})
+        assert got["answer"] == "refunds over 500 EUR need a second approval" and repos_read == ["acme/shop"]
+        assert "### refunds.md\n" + spec in prompts[0] and "github.com/acme/shop, repository folder repo1" in prompts[0]
+
+    run(scenario())
+
+
 def test_commits_are_pushed_only_in_repositories_collab_made(tmp_path):
     import subprocess as sp
 

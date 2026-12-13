@@ -407,6 +407,12 @@
     <input id="newTaskName" required autocomplete="off">
     <div class="dialog-label">Description</div>
     <textarea id="newTaskDescription" rows="4"></textarea>
+    <div class="dialog-label">GitHub repository <span class="faint">(optional)</span></div>
+    <input id="newTaskRepo" placeholder="https://github.com/owner/name" autocomplete="off">
+    <div class="dialog-label">Documents <span class="faint">(optional: specs and notes as text, Markdown or similar; Ask AI reads them)</span></div>
+    <input id="newTaskDocs" type="file" multiple accept=".md,.markdown,.txt,.rst,.adoc,.csv,.json,.yaml,.yml,.xml,.html,.sql,text/*">
+    <div id="newTaskDocList" class="faint" style="font-size:12px"></div>
+    <div id="newTaskError" class="warn" style="font-size:13px"></div>
     <div class="dialog-buttons">
       <button class="btn" type="button" data-close-dialog>Cancel</button>
       <button class="btn primary" type="submit" value="create">Create task</button>
@@ -782,8 +788,11 @@ function renderTask() {
   const myShared = Object.values(state.sessions).filter((s) => s.owner === me && s.shared);
   const myAssigned = t.agents.filter((id) => agent(id)?.owner === me);
 
-  const description = t.description
-    ? `<div class="section"><div class="section-head">Description</div><div class="prose">${esc(t.description)}</div></div>` : '';
+  const description = (t.description
+    ? `<div class="section"><div class="section-head">Description</div><div class="prose">${esc(t.description)}</div></div>` : '')
+    + (t.repo ? `<div class="section"><div class="section-head">Repository</div><a href="https://github.com/${esc(t.repo)}" target="_blank" rel="noopener">github.com/${esc(t.repo)}</a></div>` : '')
+    + (t.docs?.length ? `<div class="section"><div class="section-head">Documents</div>${t.docs.map((d) =>
+      `<div class="row"><a href="/api/tasks/${encodeURIComponent(t.id)}/doc?name=${encodeURIComponent(d.name)}" target="_blank" rel="noopener">${esc(d.name)}</a><span class="faint">${kb(d.size)}</span></div>`).join('')}</div>` : '');
 
   let agents = '';
   for (const user of t.members) {
@@ -1310,14 +1319,25 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
-const openNewTask = () => { $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
+$('newTaskDocs').onchange = () => {
+  $('newTaskDocList').textContent = [...$('newTaskDocs').files].map((f) => `${f.name} (${kb(f.size)})`).join(', ');
+};
+const openNewTask = () => {
+  $('newTaskError').textContent = $('newTaskDocList').textContent = ''; $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close-dialog]')) e.target.closest('dialog').close();
 });
 $('newTaskForm').onsubmit = async (e) => {
   e.preventDefault();
-  const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value });
-  if (!created) return;
+  $('newTaskError').textContent = '';
+  const docs = [];
+  for (const f of $('newTaskDocs').files) {
+    const text = await f.text();
+    if (text.includes('\u0000')) { $('newTaskError').textContent = `${f.name} is not a text file. Save it as text or Markdown first.`; return; }
+    docs.push({ name: f.name, text });
+  }
+  const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value, repo: $('newTaskRepo').value, docs });
+  if (!created) { $('newTaskError').textContent = $('error').textContent; return; }
   $('newTaskDialog').close();
   await refresh();
   selectChat(created.id);

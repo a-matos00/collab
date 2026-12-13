@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -22,13 +23,15 @@ GIT_READ_COMMANDS = ("show", "diff", "ls-tree", "log")
 ASK_PROMPT = """You answer a developer's question about the work on a task that several developers build together, each
 with Claude Code. You only read; you never change files.
 
-Below: the task; for each context (a linked Claude Code conversation) its condensed form (developer prompts, Claude's answers, one line per tool call,
+Below: the task, with its repository and documents (like a functional spec) when it has them; for each context (a
+linked Claude Code conversation) its condensed form (developer prompts, Claude's answers, one line per tool call,
 errors) and the pushed commit of the branch it works on, with that branch's changes; the task's chat. Answer from
 this material. Uncommitted and unpushed work is not in the code, only in the conversation.
-Each context's code section names its repository's folder, inside your working folder. Read more code of a commit with
-`git -C <folder> show <commit>:<path>` and list its files with `git -C <folder> ls-tree -r --name-only <commit>`;
-run each git command on its own (loops, pipes, cd and && are refused).
-Name the contexts and files your answer is based on. When the material does not answer the question, say so.
+The task's repository and each context's code section name a repository folder, inside your working folder. Read more
+code of a commit with `git -C <folder> show <commit>:<path>` and list its files with
+`git -C <folder> ls-tree -r --name-only <commit>`; run each git command on its own (loops, pipes, cd and && are
+refused).
+Name the documents, contexts and files your answer is based on. When the material does not answer the question, say so.
 Answer in English, concisely."""
 
 
@@ -94,6 +97,32 @@ def task_text(t: dict) -> str:
     if t.get("description"):
         parts.append(f"Description:\n{t['description']}")
     return "\n\n".join(parts)
+
+
+DOC_CHARS = 120_000
+
+
+def docs_text(docs: list[dict]) -> str:
+    """The files attached to a task when it was made, like a functional spec, within DOC_CHARS in all."""
+    each = DOC_CHARS // max(1, len(docs))
+    return "\n\n".join(f'### {d.get("name", "document")}\n{clip(str(d.get("text", "")), each)}' for d in docs)
+
+
+async def repo_text(repos: "Repos", repo: str) -> str:
+    """A line naming the task's GitHub repository (owner/name) and where Ask AI can read its default branch."""
+    try:
+        path = await repos.for_remote(f"https://github.com/{repo}.git")
+        with contextlib.suppress(FreshRunError):
+            async with FETCH_LOCK:
+                await git(path, "fetch", "--quiet", MIRROR_REMOTE)
+        for ref in (f"{MIRROR_REMOTE}/HEAD", f"{MIRROR_REMOTE}/main", f"{MIRROR_REMOTE}/master"):
+            with contextlib.suppress(FreshRunError):
+                head = (await git(path, "rev-parse", ref)).strip()
+                return (f"\nRepository: github.com/{repo}, repository folder {repos.name(path)}, "
+                        f"default branch at commit {head}")
+        return f"\nRepository: github.com/{repo}, repository folder {repos.name(path)} (its default branch is unknown)"
+    except FreshRunError as e:
+        return f"\nRepository: github.com/{repo} (it cannot be read here: {e})"
 
 
 def render_entry(record: dict) -> list[str]:

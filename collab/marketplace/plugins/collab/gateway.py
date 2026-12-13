@@ -776,14 +776,47 @@ async def create_task(request: Request):
     name = str(b.get("name", "")).strip()
     if not name:
         fail(400, "name is required")
-    return await make_task(name, str(b.get("description") or "").strip())
+    repo = ""
+    if str(b.get("repo") or "").strip():
+        raw = str(b["repo"]).strip()
+        m = github.REPO_URL.search(raw) or re.fullmatch(r"([\w.-]+/[\w.-]+)", raw)
+        if not m:
+            fail(400, "the repository must be a GitHub address like https://github.com/owner/name, or owner/name")
+        repo = m[1]
+    docs = []
+    for d in b.get("docs") or []:
+        dname, text = str((d or {}).get("name") or "").strip(), str((d or {}).get("text") or "")
+        if dname and text.strip():
+            docs.append({"name": Path(dname).name, "text": text})
+    if len(docs) > MAX_TASK_DOCS or sum(len(d["text"]) for d in docs) > MAX_TASK_DOC_CHARS:
+        fail(400, f"at most {MAX_TASK_DOCS} files and {MAX_TASK_DOC_CHARS // 1000} KB of text in all")
+    out = await make_task(name, str(b.get("description") or "").strip(), repo, docs)
+    if repo:
+        gw.team_repos[out["team"]] = repo
+        save_settings(teamRepos=gw.team_repos)
+        with contextlib.suppress(HTTPException):
+            await gw.team(out["team"])
+        in_background(grant_repo_access())
+    return out
 
 
-async def make_task(name: str, description: str = "") -> dict:
-    tid, task = await new_team(name, {"name": name, "description": description})
+MAX_TASK_DOCS, MAX_TASK_DOC_CHARS = 10, 200_000
+
+
+async def make_task(name: str, description: str = "", repo: str = "", docs: list | None = None) -> dict:
+    details = {"name": name, "description": description} | ({"repo": repo} if repo else {}) | (
+        {"docs": docs} if docs else {})
+    tid, task = await new_team(name, details)
     gw.task_team[task] = tid
     broadcast("update")
     return {"id": task, "team": tid, "name": name}
+
+
+def task_details(tid: str, t: dict) -> dict:
+    """The decrypted details a task was created with in lite: name, description, repo, docs."""
+    if not t.get("details"):
+        return {}
+    return gw.dec_json(tid, t["details"], "task", t["id"], "details", {}, t["createdBy"]) or {}
 
 
 @app.post("/local/team")
@@ -1033,6 +1066,8 @@ def task_out(tid: str, t: dict) -> dict:
     if t.get("details"):
         d = g.dec_json(tid, t["details"], "task", t["id"], "details", {}, t["createdBy"]) or {}
         out["name"], out["description"] = d.get("name") or UNREADABLE, d.get("description", "")
+        out["repo"] = d.get("repo") or g.team_repos.get(tid, "")
+        out["docs"] = [{"name": x.get("name", ""), "size": len(x.get("text", ""))} for x in d.get("docs") or []]
         out["createdBy"] = g.name(tid, t["createdBy"])
     else:
         out["name"] = f"{j['key']} {j.get('summary', '')}".strip() if j else UNREADABLE
@@ -1328,6 +1363,16 @@ async def add_comment(task: str, request: Request):
         fail(400, f"cannot comment on {j['key']} in Jira: {e}")
     await poll_jira(tid)
     return comment_entry(out)
+
+
+@app.get("/api/tasks/{task}/doc")
+async def get_task_doc(task: str, name: str):
+    tid, _t = await task_of(task)
+    raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
+    doc = next((d for d in task_details(tid, raw).get("docs") or [] if d.get("name") == name), None)
+    if not doc:
+        fail(404, f'document "{name}" not found in task {task}')
+    return Response(doc["text"], media_type="text/plain; charset=utf-8", headers={"x-content-type-options": "nosniff"})
 
 
 @app.get("/api/tasks/{task}/file")
@@ -1820,11 +1865,19 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
             ctx = None
         return await fresh.agent_material(s, sid, ctx, repos, share)
 
+    raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
+    details = task_details(tid, raw)
+    docs = fresh.docs_text(details.get("docs") or [])
+    repo = details.get("repo") or gw.team_repos.get(tid)
+    repo_text = await fresh.repo_text(repos, repo) if repo else ""
     present = [sid for sid in t["agents"] if sid in s["sessions"]]
     share = fresh.agent_share(len(present))
     agents = list(await asyncio.gather(*(material(sid) for sid in present)))
-    prompt = (f"{fresh.ASK_PROMPT}\n\nQUESTION (asked by {asker})\n{question}\n\n## Task\n{fresh.task_text(t)}\n\n"
-              f"## Agents\n\n" + ("\n\n".join(agents) or "(none)") + f"\n\n## Chat\n{fresh.chat_text(t, s)}")
+    prompt = (f"{fresh.ASK_PROMPT}\n\nQUESTION (asked by {asker})\n{question}\n\n"
+              f"## Task\n{fresh.task_text(t)}{repo_text}\n\n"
+              + (f"## Task documents\n\n{docs}\n\n" if docs else "")
+              + "## Contexts\n\n" + ("\n\n".join(agents) or "(none)")
+              + f"\n\n## Chat\n{fresh.chat_text(t, s)}")
     with tempfile.TemporaryDirectory(prefix="collab-ask-") as empty:
         repos.link(Path(empty))
         return await fresh.run_claude(prompt, Path(empty), config_dir, list(repos.used()))
