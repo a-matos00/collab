@@ -123,7 +123,7 @@
   .c-my-agent { color: var(--my-agent); } .c-their-agent { color: var(--their-agent); }
 
   #chatsView { display: grid; grid-template-columns: 280px 1fr 280px; }
-  body:not(.v-chats) #chatsView, body:not(.v-tasks) #tasksView, body:not(.v-agents) #agentsView { display: none; }
+  body:not(.v-chats) #chatsView, body:not(.v-tasks) #tasksView { display: none; }
   #list { border-right: 1px solid var(--line); background: var(--sunken); padding: 8px; }
   #view { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; --chat-w: clamp(640px, 55vw, 1600px); --chat-pad: max(24px, calc((100% - var(--chat-w)) / 2 + 24px)); }
   #chat > * { max-width: var(--chat-w); margin-inline: auto; }
@@ -281,8 +281,6 @@
   .ctx-empty { color: var(--faint); padding: 32px; }
   #ctxLog .mono { font-family: var(--mono); font-size: 13px; }
 
-  #agentsView { padding: 32px; overflow-y: auto; }
-  #agentList { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
   .agent-card {
     display: flex; flex-direction: column; gap: 8px; min-width: 0;
     background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px;
@@ -322,7 +320,7 @@
 <body>
 <header>
   <span class="brand">collab</span>
-  <nav id="nav"><a href="#" data-view="chats">Chats</a><a href="#" data-view="tasks">Tasks</a><a href="#" data-view="agents">Contexts</a></nav>
+  <nav id="nav"><a href="#" data-view="chats">Chats</a><a href="#" data-view="tasks">Tasks</a></nav>
   <span id="error"></span>
   <span id="me"></span>
   <button class="btn small" type="button" id="teamOpen">Team</button>
@@ -370,9 +368,7 @@
   <div id="task"></div>
 </div>
 
-<div id="agentsView" class="view">
-  <div id="agentList"></div>
-</div>
+
 
 <dialog id="ctxDialog">
   <div id="ctx"></div>
@@ -840,19 +836,6 @@ function openTaskView(id) {
   renderTasks();
 }
 
-function renderAgents() {
-  const updated = (s) => s.context?.updatedAt ?? s.registeredAt;
-  const mine = Object.values(state.sessions).filter((s) => s.owner === me).sort((a, b) => updated(b) - updated(a));
-  $('agentList').innerHTML = mine.map((s) => {
-    const tickets = state.tasks.filter((t) => t.agents.includes(s.id)).map((t) => t.jira?.key || t.name);
-    return `<div class="agent-card${s.shared ? ' shared' : ''}" data-ctx="${s.id}" title="Show what it published">
-        <div class="agent-card-head">${dot(s.live)}<div class="agent-name ellipsis${s.shared ? ' c-my-agent' : ''}">${esc(s.name)}</div></div>
-        <div class="title ellipsis">${esc(tickets.join(', '))}</div>
-        <div class="meta ellipsis" title="${esc(s.id)}">${esc((s.folder || '').split('/').pop())} · ${day(updated(s))} ${time(updated(s))}</div>
-        ${s.shared ? `<button class="btn small" data-unshare="${s.id}">Unshare</button>` : `<button class="btn small" data-share="${s.id}">Share</button>`}
-      </div>`;
-  }).join('') || `<div class="agent-empty">No linked conversations. In Claude Code started with collab, link a conversation to a ${lite ? 'task' : 'Jira ticket'}.</div>`;
-}
 
 let ctxOpen = null;
 let ctxLoaded = { id: null, generation: null, chunks: 0, lastEnd: 0, data: '', info: null };
@@ -987,7 +970,6 @@ function render() {
   renderNav();
   if (view === 'chats') { renderList(); renderChatView(); }
   if (view === 'tasks') renderTasks();
-  if (view === 'agents') renderAgents();
   if ($('ctxDialog').open) loadContext();
 }
 
@@ -1150,21 +1132,6 @@ $('task').onclick = async (e) => {
 $('ctxClose').onclick = () => $('ctxDialog').close();
 $('ctxDialog').onclose = () => { ctxOpen = null; };
 
-$('agentList').onclick = async (e) => {
-  const { share, unshare } = e.target.dataset;
-  if (share) {
-    const s = state.sessions[share];
-    if (await post('/api/sessions', { id: s.id, team: s.team, name: s.name, folder: s.folder })) await refresh();
-    return;
-  }
-  if (!unshare) {
-    const card = e.target.closest('[data-ctx]');
-    if (card) openContext(card.dataset.ctx);
-    return;
-  }
-  if (!(await confirmAction(`Stop sharing ${agentName(unshare)}?`, 'Its chats stay, but nobody can ask it until you share it again', 'Stop sharing'))) return;
-  if (await post(`/api/sessions/${unshare}/unshare`, {})) await refresh();
-};
 
 const RECONNECT_DELAY_MS = 2000;
 function connect() {
