@@ -3,6 +3,7 @@
 # dependencies = ["fastapi", "uvicorn", "httpx", "pynacl>=1.6", "keyring"]
 # ///
 import asyncio
+import base64
 import contextlib
 import contextvars
 import copy
@@ -785,11 +786,20 @@ async def create_task(request: Request):
         repo = m[1]
     docs = []
     for d in b.get("docs") or []:
-        dname, text = str((d or {}).get("name") or "").strip(), str((d or {}).get("text") or "")
-        if dname and text.strip():
-            docs.append({"name": Path(dname).name, "text": text})
-    if sum(len(d["text"]) for d in docs) > MAX_TASK_DOC_CHARS:
-        fail(400, f"the documents are too big: at most {MAX_TASK_DOC_CHARS // 1000} KB of text in all")
+        dname = Path(str((d or {}).get("name") or "").strip()).name
+        if not dname:
+            continue
+        if (d or {}).get("data"):  # any other file, as base64
+            try:
+                raw = base64.b64decode(str(d["data"]), validate=True)
+            except ValueError:
+                fail(400, f"{dname} could not be read")
+            if raw:
+                docs.append({"name": dname, "data": base64.b64encode(raw).decode()})
+        elif str((d or {}).get("text") or "").strip():
+            docs.append({"name": dname, "text": str(d["text"])})
+    if sum(doc_size(d) for d in docs) > MAX_TASK_DOC_BYTES:
+        fail(400, f"the documents are too big: at most {MAX_TASK_DOC_BYTES // 1000} KB in all")
     out = await make_task(name, str(b.get("description") or "").strip(), repo, docs)
     if repo:
         gw.team_repos[out["team"]] = repo
@@ -800,7 +810,11 @@ async def create_task(request: Request):
     return out
 
 
-MAX_TASK_DOC_CHARS = 200_000
+MAX_TASK_DOC_BYTES = 200_000
+
+
+def doc_size(d: dict) -> int:
+    return len(base64.b64decode(d["data"])) if d.get("data") else len(str(d.get("text", "")).encode())
 
 
 async def make_task(name: str, description: str = "", repo: str = "", docs: list | None = None) -> dict:
@@ -1067,7 +1081,7 @@ def task_out(tid: str, t: dict) -> dict:
         d = g.dec_json(tid, t["details"], "task", t["id"], "details", {}, t["createdBy"]) or {}
         out["name"], out["description"] = d.get("name") or UNREADABLE, d.get("description", "")
         out["repo"] = d.get("repo") or g.team_repos.get(tid, "")
-        out["docs"] = [{"name": x.get("name", ""), "size": len(x.get("text", ""))} for x in d.get("docs") or []]
+        out["docs"] = [{"name": x.get("name", ""), "size": doc_size(x)} for x in d.get("docs") or []]
         out["createdBy"] = g.name(tid, t["createdBy"])
     else:
         out["name"] = f"{j['key']} {j.get('summary', '')}".strip() if j else UNREADABLE
@@ -1372,7 +1386,16 @@ async def get_task_doc(task: str, name: str):
     doc = next((d for d in task_details(tid, raw).get("docs") or [] if d.get("name") == name), None)
     if not doc:
         fail(404, f'document "{name}" not found in task {task}')
-    return Response(doc["text"], media_type="text/plain; charset=utf-8", headers={"x-content-type-options": "nosniff"})
+    # what a teammate uploaded never runs on this page: text is shown as plain text, PDFs and photos inline, anything
+    # else is downloaded, and the sandbox keeps scripts in any of them from running
+    headers = {"x-content-type-options": "nosniff", "content-security-policy": "sandbox"}
+    if not doc.get("data"):
+        return Response(doc["text"], media_type="text/plain; charset=utf-8", headers=headers)
+    kind = mimetypes.guess_type(doc["name"])[0] or "application/octet-stream"
+    inline = kind in ("application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp")
+    quoted = urllib.parse.quote(doc["name"])
+    return Response(base64.b64decode(doc["data"]), media_type=kind if inline else "application/octet-stream",
+                    headers=headers | {"content-disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quoted}"})
 
 
 @app.get("/api/tasks/{task}/file")
@@ -1880,6 +1903,7 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
               + f"\n\n## Chat\n{fresh.chat_text(t, s)}")
     with tempfile.TemporaryDirectory(prefix="collab-ask-") as empty:
         repos.link(Path(empty))
+        fresh.write_docs(details.get("docs") or [], Path(empty))
         return await fresh.run_claude(prompt, Path(empty), config_dir, list(repos.used()))
 
 

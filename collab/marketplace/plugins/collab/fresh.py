@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
@@ -102,10 +103,26 @@ def task_text(t: dict) -> str:
 DOC_CHARS = 120_000
 
 
+DOCS_FOLDER = "docs"
+
+
 def docs_text(docs: list[dict]) -> str:
-    """The files attached to a task when it was made, like a functional spec, within DOC_CHARS in all."""
-    each = DOC_CHARS // max(1, len(docs))
-    return "\n\n".join(f'### {d.get("name", "document")}\n{clip(str(d.get("text", "")), each)}' for d in docs)
+    """The files attached to a task when it was made, like a functional spec: text within DOC_CHARS in all, and other
+    files (PDFs, images, office documents) by where they are in the working folder, for Claude to open with Read."""
+    texts = [d for d in docs if not d.get("data")]
+    each = DOC_CHARS // max(1, len(texts))
+    return "\n\n".join(
+        f'### {d.get("name", "document")}\n'
+        + (f"(a file in your working folder: {DOCS_FOLDER}/{d['name']}; open it with Read when it may help)"
+           if d.get("data") else clip(str(d.get("text", "")), each)) for d in docs)
+
+
+def write_docs(docs: list[dict], folder: Path) -> None:
+    """Puts the task's non-text documents into Ask AI's working folder, where its Read tool can open them."""
+    for d in docs:
+        if d.get("data"):
+            (folder / DOCS_FOLDER).mkdir(exist_ok=True)
+            (folder / DOCS_FOLDER / Path(d["name"]).name).write_bytes(base64.b64decode(d["data"]))
 
 
 async def repo_text(repos: "Repos", repo: str) -> str:

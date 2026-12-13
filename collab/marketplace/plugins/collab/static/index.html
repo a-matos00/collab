@@ -409,8 +409,8 @@
     <textarea id="newTaskDescription" rows="4"></textarea>
     <div class="dialog-label">GitHub repository <span class="faint">(optional)</span></div>
     <input id="newTaskRepo" placeholder="https://github.com/owner/name" autocomplete="off">
-    <div class="dialog-label">Documents <span class="faint">(optional: specs and notes as text, Markdown or similar; Ask AI reads them)</span></div>
-    <input id="newTaskDocs" type="file" multiple accept=".md,.markdown,.txt,.rst,.adoc,.csv,.json,.yaml,.yml,.xml,.html,.sql,text/*">
+    <div class="dialog-label">Documents <span class="faint">(optional: specs, notes, PDFs or images; Ask AI reads them)</span></div>
+    <input id="newTaskDocs" type="file" multiple>
     <div id="newTaskDocList" class="faint" style="font-size:12px"></div>
     <div id="newTaskError" class="warn" style="font-size:13px"></div>
     <div class="dialog-buttons">
@@ -1333,9 +1333,13 @@ $('newTaskForm').onsubmit = async (e) => {
   $('newTaskError').textContent = '';
   const docs = [];
   for (const f of $('newTaskDocs').files) {
-    const text = await f.text();
-    if (text.includes('\u0000')) { $('newTaskError').textContent = `${f.name} is not a text file. Save it as text or Markdown first.`; return; }
-    docs.push({ name: f.name, text });
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let text = null;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { /* not text */ }
+    if (text !== null && !text.includes('\u0000')) { docs.push({ name: f.name, text }); continue; }
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    docs.push({ name: f.name, data: btoa(bin) });
   }
   const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value, repo: $('newTaskRepo').value, docs });
   if (!created) { $('newTaskError').textContent = $('error').textContent; return; }
