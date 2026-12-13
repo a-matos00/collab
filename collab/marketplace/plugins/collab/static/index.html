@@ -313,7 +313,7 @@
   .dialog-label { font-size: 13px; color: var(--muted); margin-top: 8px; }
   dialog form { display: grid; gap: 8px; }
   dialog input, dialog textarea { width: 100%; }
-  .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 16px; }
   .jira-row { display: flex; gap: 8px; align-items: center; }
   .jira-row .grow { flex: 1; min-width: 0; }
   .jira-key { font-family: var(--mono); font-size: 13px; color: var(--muted); }
@@ -424,7 +424,7 @@
 
 <dialog id="teamDialog">
   <div id="teamBody"></div>
-  <div class="dialog-buttons"><button class="btn" type="button" id="teamClose">Close</button></div>
+  <div class="dialog-buttons"><span id="teamError" class="warn" style="margin-right:auto"></span><button class="btn" type="button" id="teamClose">Close</button></div>
 </dialog>
 
 <dialog id="newTaskDialog">
@@ -1242,6 +1242,7 @@ let teamTask = null;
 const scope = () => (teamTask ? { task: teamTask } : {});
 async function openTeam(taskId = null, invite = false) {
   teamTask = taskId;
+  $('teamError').textContent = '';
   $('teamBody').innerHTML = '<div class="faint">Loading…</div>';
   $('teamDialog').showModal();
   await renderTeam();
@@ -1325,11 +1326,19 @@ const teamForms = () => `
   <div class="faint">${UNRECOVERABLE}</div>`;
 
 async function local(route, body, method = 'POST') {
-  const r = await fetch(route, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-  const data = await r.json().catch(() => ({}));
-  $('error').textContent = r.ok ? '' : (typeof data.detail === 'string' ? data.detail : `request failed (${r.status})`);
-  if (!r.ok && $('gateError')) $('gateError').textContent = $('error').textContent;
-  return r.ok ? data : null;
+  let r, data = {};
+  try {
+    r = await fetch(route, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    data = await r.json().catch(() => ({}));
+  } catch {
+    r = null;  // the gateway stopped, or restarted on another port
+  }
+  const error = !r ? 'collab is not running at this address any more: run collab again to reopen it'
+    : r.ok ? '' : (typeof data.detail === 'string' ? data.detail : `request failed (${r.status})`);
+  $('error').textContent = error;
+  if ($('teamError')) $('teamError').textContent = error;
+  if (error && $('gateError')) $('gateError').textContent = error;
+  return r?.ok ? data : null;
 }
 
 $('teamOpen').onclick = () => openTeam();
