@@ -141,6 +141,8 @@
     border-radius: 8px; padding: 8px 12px; margin-bottom: 2px; cursor: pointer;
   }
   .pair:hover, .card:hover { background: var(--panel); }
+  .new-task { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 12px; margin-bottom: 8px; background: none; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--muted); cursor: pointer; font: inherit; }
+  .new-task:hover { color: var(--text); border-color: var(--accent); background: var(--panel); }
   .pair.selected, .card.active { background: var(--raised); }
   .pair.needs-me::before, .pair.new::before, .card.new::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--accent); }
   .pair.new::before, .card.new::before { background: var(--muted); }
@@ -326,7 +328,6 @@
   <button class="btn small" type="button" id="teamOpen">Team</button>
   <button class="btn small" type="button" id="jiraOpen">Jira</button>
   <button class="btn small" type="button" id="joinOpen" hidden>Join with link</button>
-  <button class="btn small primary" type="button" id="newTaskOpen" hidden>New task</button>
   <div id="bell" class="menu">
     <button class="bell-btn menu-btn" type="button" title="Notifications"><svg class="icon" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><span class="count-bubble bell-count" hidden></span></button>
     <div class="menu-list notif-list" id="notifList"></div>
@@ -547,15 +548,18 @@ const jiraKey = (t) => (t.jira ? `<span class="jira-key"><a href="${esc(t.jira.u
 const nameClass = (e) => (e.by === me ? (e.ai ? 'c-my-agent' : 'c-me') : (e.ai ? 'c-their-agent' : 'c-them'));
 const entryName = (e) => (e.ai ? (e.by === me ? 'Your AI' : `${uname(e.by)}'s AI`) : (e.by === me ? 'You' : uname(e.by)));
 
+const newTaskButton = () => (lite ? `<button class="new-task" type="button" data-new-task title="New task"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>New task</button>` : '');
+document.addEventListener('click', (e) => { if (e.target.closest('[data-new-task]')) openNewTask(); });
+
 function renderList() {
   const chats = myChats().sort((a, b) => lastAt(b) - lastAt(a));
-  $('list').innerHTML = chats.map((t) => {
+  $('list').innerHTML = newTaskButton() + (chats.map((t) => {
     const unread = unreadIn(t);
     return `<button class="pair${t.id === selected ? ' selected' : ''}${unread ? ' new' : ''}" data-id="${t.id}">
         <div class="pair-top"><span class="pair-name ellipsis">${esc(t.name)}</span>${unread ? `<span class="unread-mark">${unread}</span>` : ''}</div>
         <div class="pair-sub"><span class="ellipsis">${t.jira ? `${esc(t.jira.key)} · ` : ''}${plural(t.members.length, 'member')} · ${time(lastAt(t))}</span></div>
       </button>`;
-  }).join('') || `<div class="agent-empty" style="padding:8px">${lite ? 'No tasks yet. Create one with New task, or join one with an invite link.' : 'No tasks yet. Tasks come from the team\'s Jira tickets.'}</div>`;
+  }).join('') || `<div class="agent-empty" style="padding:8px">${lite ? 'No tasks yet. Create one with the + button, or join one with an invite link.' : 'No tasks yet. Tasks come from the team\'s Jira tickets.'}</div>`);
 }
 
 function line(t, name, body, { cls = '', sub = '', system = false } = {}) {
@@ -758,7 +762,7 @@ function renderTasks() {
   const tasks = state.tasks.filter(visible).sort((a, b) => b.updatedAt - a.updatedAt);
   if (openTask && !tasks.some((t) => t.id === openTask)) openTask = null;
   const archived = state.tasks.filter((t) => t.archived).length;
-  $('cards').innerHTML = (archived ? `<div class="cards-head"><button class="btn small" type="button" data-archived>${showArchived ? 'Hide' : 'Show'} archived (${archived})</button></div>` : '')
+  $('cards').innerHTML = newTaskButton() + (archived ? `<div class="cards-head"><button class="btn small" type="button" data-archived>${showArchived ? 'Hide' : 'Show'} archived (${archived})</button></div>` : '')
     + tasks.map((t) => {
     const fresh = !seen(t.id) && !t.members.includes(me) && !t.archived;
     return `<button class="card${t.id === openTask ? ' active' : ''}${fresh ? ' new' : ''}" data-task="${t.id}">
@@ -1014,7 +1018,7 @@ function refresh() {
     hideGate();
     $('me').textContent = lite ? state.me.name : `${state.me.name} · ${state.team.name}`;
     $('teamOpen').hidden = $('jiraOpen').hidden = lite;
-    $('joinOpen').hidden = $('newTaskOpen').hidden = !lite;
+    $('joinOpen').hidden = !lite;
     $('warnings').hidden = !state.warnings.length;
     $('warnings').textContent = state.warnings.length
       ? `Some team data failed its checks and is not shown (changed on the server or written outside the team): ${state.warnings.join('; ')}` : '';
@@ -1337,7 +1341,7 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
-$('newTaskOpen').onclick = () => { $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
+const openNewTask = () => { $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close-dialog]')) e.target.closest('dialog').close();
 });
