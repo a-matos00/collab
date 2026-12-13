@@ -267,6 +267,9 @@
   .ctx-facts dt { color: var(--faint); }
   .ctx-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .ctx-facts .mono { font-family: var(--mono); }
+  .ctx-size { display: flex; align-items: center; gap: 12px; }
+  .ctx-bar { flex: none; width: 160px; height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
+  .ctx-bar > div { height: 100%; border-radius: 4px; }
   #ctxLog { overflow-y: auto; padding: 16px 0 0; }
   .agent-card[data-ctx] { cursor: pointer; }
   .agent-card[data-ctx]:hover { background: var(--raised); }
@@ -917,7 +920,11 @@ function renderContext() {
     ['Last update', c ? `${day(c.updatedAt)} ${time(c.updatedAt)}` : 'none yet'],
   ];
   if (c) {
-    facts.push(['Transcript', kb(c.bytes)]);
+    // Ask AI reads up to 360 KB of contexts per question, shared between a task's contexts; more than that is cut to the newest
+    const n = Math.max(1, ...state.tasks.filter((t) => t.agents.includes(s.id)).map((t) => t.agents.length));
+    const budget = Math.max(20000, 360000 / n), used = Math.min(1, c.bytes / budget);
+    facts.push(['Context size', `<div class="ctx-size"><div class="ctx-bar"><div style="width:${Math.max(2, used * 100).toFixed(1)}%;background:hsl(${Math.round(120 * (1 - used))} 65% 45%)"></div></div>
+      <span>${kb(c.bytes)} of ${kb(budget)}${used >= 1 ? ' · Ask AI reads only the newest part' : ''}</span></div>`]);
     facts.push(['Code', c.commit ? `<span class="mono">${esc(c.commit)}</span> at <span class="mono">${esc(c.ref)}</span> on <span class="mono">${esc(c.remote ?? '')}</span>` : 'no pushed branch (the branch has no upstream on origin)']);
   }
   const log = $('ctxLog');
