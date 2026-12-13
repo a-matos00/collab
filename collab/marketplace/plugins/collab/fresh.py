@@ -124,8 +124,11 @@ def write_docs(docs: list[dict], folder: Path) -> None:
     """Puts the task's non-text documents into Ask AI's working folder, where its Read tool can open them."""
     for d in docs:
         if d.get("data"):
-            (folder / DOCS_FOLDER).mkdir(exist_ok=True)
-            (folder / DOCS_FOLDER / Path(d["name"]).name).write_bytes(base64.b64decode(d["data"]))
+            path = (folder / DOCS_FOLDER / d["name"]).resolve()
+            if not path.is_relative_to((folder / DOCS_FOLDER).resolve()):
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(base64.b64decode(d["data"]))
 
 
 async def repo_text(repos: "Repos", repo: str) -> str:

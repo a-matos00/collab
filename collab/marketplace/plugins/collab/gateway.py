@@ -787,7 +787,7 @@ async def create_task(request: Request):
         repo = m[1]
     docs = []
     for d in b.get("docs") or []:
-        dname = Path(str((d or {}).get("name") or "").strip()).name
+        dname = doc_path(str((d or {}).get("name") or ""))
         if not dname:
             continue
         if (d or {}).get("data"):  # any other file, as base64
@@ -818,6 +818,12 @@ async def create_task(request: Request):
 
 
 MAX_TASK_DOC_BYTES = 200_000
+
+
+def doc_path(name: str) -> str:
+    """A document's name, with the folders it was picked in (a/b/spec.md); nothing that climbs out of its folder."""
+    parts = [p for p in name.replace("\\", "/").split("/") if p.strip() and p not in (".", "..")]
+    return "/".join(parts)
 
 
 def doc_size(d: dict) -> int:

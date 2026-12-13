@@ -465,7 +465,7 @@ def test_a_task_made_with_a_repository_and_a_spec_gives_both_to_ask_ai(lite_worl
 
     async def fake_claude(prompt, cwd, config_dir, repos=()):
         prompts.append(prompt)
-        seen_files.extend((p.relative_to(cwd).as_posix(), p.read_bytes()) for p in sorted((cwd / "docs").glob("*")))
+        seen_files.extend((p.relative_to(cwd).as_posix(), p.read_bytes()) for p in sorted((cwd / "docs").rglob("*")) if p.is_file())
         return "refunds over 500 EUR need a second approval"
 
     async def fake_repo_text(repos, repo):
@@ -485,30 +485,30 @@ def test_a_task_made_with_a_repository_and_a_spec_gives_both_to_ask_ai(lite_worl
             "name": "Refund flow", "repo": "https://github.com/acme/shop.git",
             "docs": [{"name": "specs/refunds.md", "text": spec}, {"name": "empty.txt", "text": "  "},
                      {"name": "flow.pdf", "data": base64.b64encode(PDF).decode()},
-                     {"name": "tool.zip", "data": base64.b64encode(b"PK\x03\x04zip").decode()},
+                     {"name": "../../tools/tool.zip", "data": base64.b64encode(b"PK\x03\x04zip").decode()},
                      {"name": "limits.xlsx", "data": base64.b64encode(XLSX).decode()}]})
         link = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
         await ben.call("POST", "/local/join", {"link": link})
 
         t = await my_task(ben, task["id"])
         assert t["repo"] == "acme/shop" and t["docs"] == [
-            {"name": "refunds.md", "size": len(spec)}, {"name": "flow.pdf", "size": len(PDF)}, {"name": "tool.zip", "size": 7},
+            {"name": "specs/refunds.md", "size": len(spec)}, {"name": "flow.pdf", "size": len(PDF)}, {"name": "tools/tool.zip", "size": 7},
             {"name": "limits.xlsx", "size": len(XLSX)}]
         assert "text" not in t["docs"][0]  # the state carries names only; the text is read on demand
-        doc = await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "refunds.md"})
+        doc = await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "specs/refunds.md"})
         assert doc.text == spec
         await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "other.md"}, expect=404)
         pdf = await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "flow.pdf"})
         assert pdf.content == PDF and pdf.headers["content-type"] == "application/pdf"
         assert pdf.headers["content-disposition"].startswith("inline") and pdf.headers["content-security-policy"] == "sandbox"
-        z = await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "tool.zip"})
+        z = await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "tools/tool.zip"})
         assert z.headers["content-type"] == "application/octet-stream" and z.headers["content-disposition"].startswith("attachment")
 
         got = await ana.call("POST", f"/api/tasks/{task['id']}/ask", {"question": "when is a second approval needed?"})
         assert got["answer"] == "refunds over 500 EUR need a second approval" and repos_read == ["acme/shop"]
-        assert "### refunds.md\n" + spec in prompts[0] and "github.com/acme/shop, repository folder repo1" in prompts[0]
+        assert "### specs/refunds.md\n" + spec in prompts[0] and "github.com/acme/shop, repository folder repo1" in prompts[0]
         assert "docs/flow.pdf; open it with Read" in prompts[0]
-        assert seen_files == [("docs/flow.pdf", PDF), ("docs/limits.xlsx", XLSX), ("docs/tool.zip", b"PK\x03\x04zip")]
+        assert seen_files == [("docs/flow.pdf", PDF), ("docs/limits.xlsx", XLSX), ("docs/tools/tool.zip", b"PK\x03\x04zip")]
         assert "docs/limits.xlsx; its text:)\n## Sheet: Limits\nCountry\tMax refund\nHR\t500" in prompts[0]
         await ana.call("POST", "/api/tasks", {"name": "x", "docs": [{"name": "bad.docx", "data": "bm90IGEgemlw"}]}, expect=400)
 

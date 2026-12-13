@@ -410,7 +410,12 @@
     <div class="dialog-label">GitHub repository <span class="faint">(optional)</span></div>
     <input id="newTaskRepo" placeholder="https://github.com/owner/name" autocomplete="off">
     <div class="dialog-label">Documents <span class="faint">(optional: specs and notes as text, PDF, Word, Excel, PowerPoint or images; Ask AI reads them)</span></div>
-    <input id="newTaskDocs" type="file" multiple>
+    <div class="row" style="gap:8px">
+      <button class="btn small" type="button" id="newTaskAddFiles">Add files</button>
+      <button class="btn small" type="button" id="newTaskAddFolder">Add folder</button>
+      <input id="newTaskDocs" type="file" multiple hidden>
+      <input id="newTaskFolder" type="file" webkitdirectory multiple hidden>
+    </div>
     <div id="newTaskDocList" class="faint" style="font-size:12px"></div>
     <div id="newTaskError" class="warn" style="font-size:13px"></div>
     <div class="dialog-buttons">
@@ -1319,12 +1324,25 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
-$('newTaskDocs').onchange = () => {
-  const files = [...$('newTaskDocs').files], total = files.reduce((n, f) => n + f.size, 0);
-  $('newTaskDocList').textContent = files.length ? `${files.map((f) => f.name).join(', ')} · ${kb(total)} of 200 KB` : '';
-};
+// files and folders picked for a new task; a folder keeps its paths, without hidden files and installed dependencies
+let newTaskFiles = [];
+const SKIPPED = /(^|\/)(\.[^/]*|node_modules|__pycache__|venv|dist|build)(\/|$)/;
+function addNewTaskFiles(list) {
+  for (const f of list) {
+    const name = f.webkitRelativePath || f.name;
+    if (SKIPPED.test(name)) continue;
+    newTaskFiles = newTaskFiles.filter((x) => (x.webkitRelativePath || x.name) !== name).concat(f);
+  }
+  const total = newTaskFiles.reduce((n, f) => n + f.size, 0);
+  $('newTaskDocList').textContent = newTaskFiles.length
+    ? `${plural(newTaskFiles.length, 'file')}: ${newTaskFiles.map((f) => f.webkitRelativePath || f.name).join(', ')} · ${kb(total)} of 200 KB` : '';
+}
+$('newTaskAddFiles').onclick = () => $('newTaskDocs').click();
+$('newTaskAddFolder').onclick = () => $('newTaskFolder').click();
+$('newTaskDocs').onchange = (e) => { addNewTaskFiles(e.target.files); e.target.value = ''; };
+$('newTaskFolder').onchange = (e) => { addNewTaskFiles(e.target.files); e.target.value = ''; };
 const openNewTask = () => {
-  $('newTaskError').textContent = $('newTaskDocList').textContent = ''; $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
+  $('newTaskError').textContent = $('newTaskDocList').textContent = ''; newTaskFiles = []; $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close-dialog]')) e.target.closest('dialog').close();
 });
@@ -1332,14 +1350,15 @@ $('newTaskForm').onsubmit = async (e) => {
   e.preventDefault();
   $('newTaskError').textContent = '';
   const docs = [];
-  for (const f of $('newTaskDocs').files) {
+  for (const f of newTaskFiles) {
+    const name = f.webkitRelativePath || f.name;
     const bytes = new Uint8Array(await f.arrayBuffer());
     let text = null;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { /* not text */ }
-    if (text !== null && !text.includes('\u0000')) { docs.push({ name: f.name, text }); continue; }
+    if (text !== null && !text.includes('\u0000')) { docs.push({ name, text }); continue; }
     let bin = '';
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    docs.push({ name: f.name, data: btoa(bin) });
+    docs.push({ name, data: btoa(bin) });
   }
   const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value, repo: $('newTaskRepo').value, docs });
   if (!created) { $('newTaskError').textContent = $('error').textContent; return; }
