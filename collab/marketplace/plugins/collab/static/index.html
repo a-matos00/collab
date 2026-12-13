@@ -1310,7 +1310,7 @@ async function renderTaskMembers() {
       <button type="button" class="link-btn" data-cancel-invite="${esc(i.id)}">Cancel</button></div>`).join('');
   $('teamBody').innerHTML = `
     <div class="view-title">${esc(task(teamTask)?.name ?? t.name)}</div>
-    <div class="view-meta">${plural(t.members.length, 'member')}${t.untrusted.length ? ` · <span class="warn">${t.untrusted.length} device(s) failed the server checks and never get the key</span>` : ''}</div>
+    ${t.untrusted.length ? `<div class="view-meta"><span class="warn">${t.untrusted.length} device(s) failed the server checks and never get the key</span></div>` : ''}
     <div class="view-section"><div class="section-head">Members<button type="button" class="link-btn" data-verify>${verifyDevices ? 'Hide devices' : `Verify devices${unverified ? ` (${unverified} not verified)` : ''}`}</button></div>
       ${verifyDevices ? '<div class="mnote">Read the codes to each other on a call: a match means the device is really theirs. If every member loses all their laptops, the task cannot be recovered.</div>' : ''}
       ${members}</div>
