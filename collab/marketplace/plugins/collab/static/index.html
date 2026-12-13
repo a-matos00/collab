@@ -455,7 +455,7 @@ const params = new URLSearchParams(location.search);
 let me = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const time = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const time = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const dayKey = (t) => new Date(t * 1000).toDateString();
 function dayLabel(t) {
