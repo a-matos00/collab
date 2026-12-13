@@ -2410,7 +2410,9 @@ def main() -> None:
 
     app.router.lifespan_context = lifespan
     print(f"collab gateway: {local.PROFILE} on 127.0.0.1:{port} for {server}", file=sys.stderr, flush=True)
-    uvicorn.Server(uvicorn.Config(app, log_level="warning")).run(sockets=[sock])
+    # an open event stream never ends by itself: without a shutdown timeout a stopped gateway would hang,
+    # holding the lock, and no new gateway could start
+    uvicorn.Server(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=2)).run(sockets=[sock])
 
 
 if __name__ == "__main__":
