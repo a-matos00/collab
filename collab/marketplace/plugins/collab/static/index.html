@@ -158,7 +158,10 @@
   .chat-head .name { font-weight: 500; font-size: 16px; }
   .head-agent { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .head-agent .grow { flex: 1; min-width: 0; }
-  .ctx-row-sub { display: flex; gap: 12px; margin: 2px 0 0 14px; font-size: 12px; line-height: 16px; color: var(--faint); min-width: 0; }
+  .ctx-row-sub { margin: 2px 0 0 14px; font-size: 12px; line-height: 16px; color: var(--faint); overflow-wrap: anywhere; }
+  .ctx-row-sub b { font-weight: 500; color: var(--muted); }
+  .ctx-row { cursor: pointer; } .ctx-row:hover { background: var(--panel); }
+  .ctx-intro { padding: 4px 16px 12px; font-size: 12px; line-height: 16px; color: var(--muted); border-bottom: 1px solid var(--line); }
 
   #sideTabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
   #sideTabs button { flex: 1; height: 32px; background: none; border: 0; border-radius: 8px; color: var(--muted); cursor: pointer; }
@@ -669,15 +672,21 @@ function renderChatView() {
     }
     const rows = [...groups.values()].map((ids) => ({ id: ids.find((i) => agent(i)?.live) || ids[ids.length - 1], count: ids.length }))
       .sort((x, y) => (agent(y.id)?.live ? 1 : 0) - (agent(x.id)?.live ? 1 : 0));
-    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = rows.map(({ id, count }) => {
+    const intro = `<div class="ctx-intro">A context is a Claude Code conversation linked to this task. What it does is shared with everyone here, and Ask AI reads all of them. Click one to see what it shared.</div>`;
+    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = intro + rows.map(({ id, count }) => {
       const a = agent(id);
-      const stateText = !a?.shared ? 'not shared' : !a.live ? 'closed' : a.paused || paused(t) ? 'publishing paused' : 'publishing';
+      const mine = a?.owner === me;
+      const who = !a ? '' : mine ? 'You' : esc(uname(a.owner));
       const folder = a?.project ? a.project.split('/').filter(Boolean).pop() : '';
-      const label = agentName(id);
-      const more = count > 1 ? `${count} conversations` : '';
-      return `<div class="side-agent" data-ctx="${id}">
-          <div class="head-agent">${dot(a?.live)}<span class="ellipsis grow ${a?.owner === me ? 'c-my-agent' : 'c-their-agent'}">${esc(label)}</span><span class="faint">${stateText}</span></div>
-          <div class="ctx-row-sub"><span>${esc(a ? uname(a.owner) : '')}</span>${folder ? `<span class="ellipsis" title="${esc(a.project)}">${esc(folder)}</span>` : ''}${more ? `<span>${more}</span>` : ''}</div></div>`;
+      const last = a ? (a.context?.updatedAt ?? a.registeredAt) : null;
+      const status = !a ? 'Removed'
+        : !a.shared ? 'Not shared: teammates cannot see it'
+        : a.live ? (a.paused || paused(t) ? 'Claude Code is open, sharing is paused' : 'Claude Code is open and sharing as it works')
+        : `Claude Code is closed${last ? `, last shared ${day(last)} ${time(last)}` : ''}`;
+      return `<div class="side-agent ctx-row" data-ctx="${id}" title="Show what it shared">
+          <div class="head-agent">${dot(a?.live)}<span class="ellipsis grow ${mine ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span></div>
+          <div class="ctx-row-sub">By ${mine ? 'you' : who}${folder ? `, in the folder <b>${esc(folder)}</b>` : ''}${count > 1 ? ` · ${count} conversations` : ''}</div>
+          <div class="ctx-row-sub">${status}</div></div>`;
     }).join('') + addAgentRow(t);
   }
 }
