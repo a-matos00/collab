@@ -31,6 +31,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 import e2e
 import fresh
 import github
+import office
 import local
 import sync
 
@@ -795,7 +796,13 @@ async def create_task(request: Request):
             except ValueError:
                 fail(400, f"{dname} could not be read")
             if raw:
-                docs.append({"name": dname, "data": base64.b64encode(raw).decode()})
+                doc = {"name": dname, "data": base64.b64encode(raw).decode()}
+                try:  # Word, Excel and PowerPoint files also keep their text, which Ask AI reads
+                    if (text := office.text_of(dname, raw)) is not None:
+                        doc["text"] = text
+                except office.OfficeError as e:
+                    fail(400, str(e))
+                docs.append(doc)
         elif str((d or {}).get("text") or "").strip():
             docs.append({"name": dname, "text": str(d["text"])})
     if sum(doc_size(d) for d in docs) > MAX_TASK_DOC_BYTES:

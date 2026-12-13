@@ -109,12 +109,15 @@ DOCS_FOLDER = "docs"
 def docs_text(docs: list[dict]) -> str:
     """The files attached to a task when it was made, like a functional spec: text within DOC_CHARS in all, and other
     files (PDFs, images, office documents) by where they are in the working folder, for Claude to open with Read."""
-    texts = [d for d in docs if not d.get("data")]
-    each = DOC_CHARS // max(1, len(texts))
-    return "\n\n".join(
-        f'### {d.get("name", "document")}\n'
-        + (f"(a file in your working folder: {DOCS_FOLDER}/{d['name']}; open it with Read when it may help)"
-           if d.get("data") else clip(str(d.get("text", "")), each)) for d in docs)
+    each = DOC_CHARS // max(1, sum(1 for d in docs if d.get("text")))
+
+    def one(d: dict) -> str:
+        where = f"the file is in your working folder: {DOCS_FOLDER}/{d['name']}"
+        if not d.get("text"):
+            return f"({where}; open it with Read when it may help)"
+        return (f"({where}; its text:)\n" if d.get("data") else "") + clip(str(d["text"]), each)
+
+    return "\n\n".join(f'### {d.get("name", "document")}\n{one(d)}' for d in docs)
 
 
 def write_docs(docs: list[dict], folder: Path) -> None:

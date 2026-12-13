@@ -1,4 +1,5 @@
 import base64
+from pathlib import Path
 import os
 import http.server
 import json
@@ -453,6 +454,7 @@ def test_a_teammate_who_joins_gets_access_to_the_tasks_repository(lite_world, mo
     run(scenario())
 
 
+XLSX = (Path(__file__).parent / "fixtures" / "limits.xlsx").read_bytes()
 PDF = b"%PDF-1.4\n\xe2\xe3\xcf\xd3\n1 0 obj<<>>endobj\n%%EOF"
 
 
@@ -483,13 +485,15 @@ def test_a_task_made_with_a_repository_and_a_spec_gives_both_to_ask_ai(lite_worl
             "name": "Refund flow", "repo": "https://github.com/acme/shop.git",
             "docs": [{"name": "specs/refunds.md", "text": spec}, {"name": "empty.txt", "text": "  "},
                      {"name": "flow.pdf", "data": base64.b64encode(PDF).decode()},
-                     {"name": "tool.zip", "data": base64.b64encode(b"PK\x03\x04zip").decode()}]})
+                     {"name": "tool.zip", "data": base64.b64encode(b"PK\x03\x04zip").decode()},
+                     {"name": "limits.xlsx", "data": base64.b64encode(XLSX).decode()}]})
         link = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
         await ben.call("POST", "/local/join", {"link": link})
 
         t = await my_task(ben, task["id"])
         assert t["repo"] == "acme/shop" and t["docs"] == [
-            {"name": "refunds.md", "size": len(spec)}, {"name": "flow.pdf", "size": len(PDF)}, {"name": "tool.zip", "size": 7}]
+            {"name": "refunds.md", "size": len(spec)}, {"name": "flow.pdf", "size": len(PDF)}, {"name": "tool.zip", "size": 7},
+            {"name": "limits.xlsx", "size": len(XLSX)}]
         assert "text" not in t["docs"][0]  # the state carries names only; the text is read on demand
         doc = await ben.call("GET", f"/api/tasks/{task['id']}/doc", params={"name": "refunds.md"})
         assert doc.text == spec
@@ -504,7 +508,9 @@ def test_a_task_made_with_a_repository_and_a_spec_gives_both_to_ask_ai(lite_worl
         assert got["answer"] == "refunds over 500 EUR need a second approval" and repos_read == ["acme/shop"]
         assert "### refunds.md\n" + spec in prompts[0] and "github.com/acme/shop, repository folder repo1" in prompts[0]
         assert "docs/flow.pdf; open it with Read" in prompts[0]
-        assert seen_files == [("docs/flow.pdf", PDF), ("docs/tool.zip", b"PK\x03\x04zip")]
+        assert seen_files == [("docs/flow.pdf", PDF), ("docs/limits.xlsx", XLSX), ("docs/tool.zip", b"PK\x03\x04zip")]
+        assert "docs/limits.xlsx; its text:)\n## Sheet: Limits\nCountry\tMax refund\nHR\t500" in prompts[0]
+        await ana.call("POST", "/api/tasks", {"name": "x", "docs": [{"name": "bad.docx", "data": "bm90IGEgemlw"}]}, expect=400)
 
     run(scenario())
 
