@@ -850,7 +850,7 @@ function renderTask() {
       const action = user === me
         ? `<button class="btn small" data-unassign="${id}">Remove</button>`
         : '';
-      return `<div class="row">${dot(agent(id)?.live)}<span class="grow ellipsis ${user === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span>${agent(id)?.shared ? '' : '<span class="faint">Not shared</span>'}${action}</div>`;
+      return `<div class="row">${dot(agent(id)?.live)}<span class="grow ellipsis ${user === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span>${action}</div>`;
     }).join('');
     if (user === me) {
       const assignable = myShared.filter((s) => !t.agents.includes(s.id));
@@ -961,7 +961,6 @@ function renderContext() {
   if (key === ctxRendered) return;
   ctxRendered = key;
   const facts = [
-    ['Status', s.shared ? '<span style="color: var(--ok)">Shared</span>' : '<span style="color: var(--danger)">Private</span>'],
     ['Folder', `<span class="mono">${esc(s.folder ?? '')}</span>`],
     ['Last update', c ? `${day(c.updatedAt)} ${time(c.updatedAt)}` : 'none yet'],
   ];
