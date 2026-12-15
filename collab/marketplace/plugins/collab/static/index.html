@@ -167,6 +167,9 @@
   .info-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
   .doc-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); text-decoration: none; font-size: 12px; }
   .doc-chip:hover { background: var(--raised); }
+  .doc-chip a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
+  .doc-x { background: none; border: 0; padding: 0 0 0 2px; color: var(--faint); cursor: pointer; font-size: 14px; line-height: 1; }
+  .doc-x:hover { color: var(--text); }
   .doc-chip .faint { font-size: 11px; }
   .link-btn { background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .link-btn:hover { color: var(--text); }
@@ -404,6 +407,8 @@
 </dialog>
 
 <input type="file" id="fileInput" multiple hidden>
+<input type="file" id="docFiles" multiple hidden>
+<input type="file" id="docFolder" webkitdirectory multiple hidden>
 
 <dialog id="jiraDialog">
   <form method="dialog" id="jiraForm">
@@ -678,7 +683,15 @@ try { infoClosed = localStorage.getItem('collab.infoClosed') === '1'; } catch { 
 function renderTaskInfo(t) {
   const box = $('taskInfo');
   if (!t || !lite) { box.innerHTML = ''; return; }
-  const docs = (t.docs ?? []).map((d) => `<a class="doc-chip" href="/api/tasks/${encodeURIComponent(t.id)}/doc?name=${encodeURIComponent(d.name)}" target="_blank" rel="noopener" title="${esc(d.name)}">${esc(d.name)}<span class="faint">${kb(d.size)}</span></a>`).join('');
+  const docs = (t.docs ?? []).map((d) => {
+    const href = `/api/tasks/${encodeURIComponent(t.id)}/doc?${new URLSearchParams(d.id ? { id: d.id } : { name: d.name })}`;
+    const title = esc(d.by ? `${d.name}, added by ${d.by}` : d.name);
+    const label = `${esc(d.name)}<span class="faint">${kb(d.size)}</span>`;
+    return d.removable
+      ? `<span class="doc-chip" title="${title}"><a href="${href}" target="_blank" rel="noopener">${label}</a><button class="doc-x" type="button" data-remove-doc="${esc(d.id)}" data-name="${esc(d.name)}" title="Remove">×</button></span>`
+      : `<a class="doc-chip" href="${href}" target="_blank" rel="noopener" title="${title}">${label}</a>`;
+  }).join('');
+  const add = t.members.includes(me) ? `<button class="link-btn" type="button" data-add-docs="files">Add files</button><button class="link-btn" type="button" data-add-docs="folder">Add folder</button>` : '';
   const hasMore = t.description || docs;
   const key = JSON.stringify([t.id, t.description, t.repo, t.docs, t.createdBy, infoClosed, descOpen]);
   if (box.dataset.key === key) return;
@@ -689,9 +702,13 @@ function renderTaskInfo(t) {
       ${t.repo ? `<span>Repository <a href="https://github.com/${esc(t.repo)}" target="_blank" rel="noopener">${esc(t.repo)}</a></span>` : ''}
       ${hasMore ? `<button class="link-btn" type="button" data-info-toggle>${infoClosed ? 'Show details' : 'Hide details'}</button>` : ''}</div>
     ${t.description ? `<div class="prose${descOpen ? ' open' : ''}" data-desc title="Click to show all">${esc(t.description)}</div>` : ''}
-    ${docs ? `<div class="info-row">${docs}</div>` : ''}`;
+    ${docs || add ? `<div class="info-row">${docs}${add}</div>` : ''}`;
 }
 $('taskInfo').addEventListener('click', (e) => {
+  const addDocs = e.target.closest('[data-add-docs]')?.dataset.addDocs;
+  const remove = e.target.closest('[data-remove-doc]');
+  if (addDocs) { $(addDocs === 'folder' ? 'docFolder' : 'docFiles').click(); return; }
+  if (remove) { removeDoc(remove.dataset.removeDoc, remove.dataset.name); return; }
   if (e.target.closest('[data-info-toggle]')) {
     infoClosed = !infoClosed;
     try { localStorage.setItem('collab.infoClosed', infoClosed ? '1' : '0'); } catch { /* no storage */ }
@@ -1413,12 +1430,12 @@ const openNewTask = () => {
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close-dialog]')) e.target.closest('dialog').close();
 });
-$('newTaskForm').onsubmit = async (e) => {
-  e.preventDefault();
-  $('newTaskError').textContent = '';
+// picked files as documents: text as it is, anything else as base64; a folder keeps its paths
+async function readDocs(files) {
   const docs = [];
-  for (const f of newTaskFiles) {
+  for (const f of files) {
     const name = f.webkitRelativePath || f.name;
+    if (SKIPPED.test(name)) continue;
     const bytes = new Uint8Array(await f.arrayBuffer());
     let text = null;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { /* not text */ }
@@ -1427,6 +1444,27 @@ $('newTaskForm').onsubmit = async (e) => {
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     docs.push({ name, data: btoa(bin) });
   }
+  return docs;
+}
+async function addDocs(input) {
+  const t = selectedChat(), files = [...input.files];
+  input.value = '';
+  if (!t || !files.length) return;
+  const docs = await readDocs(files);
+  if (!docs.length) { $('error').textContent = 'nothing to add: hidden files and folders such as node_modules are left out'; return; }
+  if (await local(`/api/tasks/${encodeURIComponent(t.id)}/docs`, { docs })) await refresh();
+}
+$('docFiles').onchange = (e) => addDocs(e.target);
+$('docFolder').onchange = (e) => addDocs(e.target);
+async function removeDoc(id, name) {
+  const t = selectedChat();
+  if (!t || !confirm(`Remove ${name} from ${t.name}? Ask AI will no longer read it.`)) return;
+  if (await local(`/api/tasks/${encodeURIComponent(t.id)}/docs/${encodeURIComponent(id)}`, null, 'DELETE')) await refresh();
+}
+$('newTaskForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('newTaskError').textContent = '';
+  const docs = await readDocs(newTaskFiles);
   const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value, repo: $('newTaskRepo').value, docs });
   if (!created) { $('newTaskError').textContent = $('error').textContent; return; }
   $('newTaskDialog').close();

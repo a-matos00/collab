@@ -6,13 +6,15 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from . import db
-from .auth import Caller, caller, full_mode, team_access
+from .auth import Caller, caller, full_mode, lite_mode, team_access
 from .common import check_id
 from .events import add_notification, next_rev, notify, team_member_ids
 from .sessions import get_session, put_session
 
 router = APIRouter()
-T, TM, TA = db.tasks.c, db.task_members.c, db.task_agents.c
+T, TM, TA, D = db.tasks.c, db.task_members.c, db.task_agents.c, db.task_docs.c
+# what a task's documents added after its creation may take on the server, encrypted, all together
+MAX_TASK_DOCS_BYTES = 1_000_000
 
 
 def entry_view(e: dict) -> dict:
@@ -25,11 +27,15 @@ def entry_view(e: dict) -> dict:
     return out
 
 
+def doc_view(d: dict) -> dict:
+    return {"id": d["id"], "by": d["by"], "meta": d["meta"], "bytes": d["bytes"], "at": d["added_at"]}
+
+
 async def task_views(conn: AsyncConnection, tasks: list[dict], since: int = 0) -> list[dict]:
     ids = [t["id"] for t in tasks]
     out = {t["id"]: {"id": t["id"], "team": t["team_id"], "createdBy": t["created_by"], "members": [], "agents": [],
                      "proofs": {}, "details": t["details"], "jira": t["jira"], "jiraUpdated": t["jira_updated"],
-                     "chat": {"entries": [], "read": {}}, "createdAt": t["created_at"], "updatedAt": t["updated_at"],
+                     "docs": [], "chat": {"entries": [], "read": {}}, "createdAt": t["created_at"], "updatedAt": t["updated_at"],
                      "archivedAt": t["archived_at"], "rev": t["rev"]}
            for t in tasks}
     if not ids:
@@ -41,6 +47,9 @@ async def task_views(conn: AsyncConnection, tasks: list[dict], since: int = 0) -
                            .order_by(TA.added_at, TA.session_id)):
         out[a["task_id"]]["agents"].append(a["session_id"])
         out[a["task_id"]]["proofs"][a["session_id"]] = a["proof"]
+    for d in await db.all_(conn, sa.select(D.task_id, D.id, D.by, D.meta, D.bytes, D.added_at).where(D.task_id.in_(ids))
+                           .order_by(D.added_at, D.id)):
+        out[d["task_id"]]["docs"].append(doc_view(d))
     for e in await db.all_(conn, sa.select(db.chat_entries).where(db.chat_entries.c.task_id.in_(ids),
                                                                    db.chat_entries.c.rev > since)
                            .order_by(db.chat_entries.c.seq)):
@@ -91,6 +100,63 @@ async def add_task_member(conn: AsyncConnection, tid: str, user: str) -> None:
 async def touch(conn: AsyncConnection, t: dict, updated: bool = True) -> None:
     values = {"rev": await next_rev(conn, t["team_id"])} | ({"updated_at": time.time()} if updated else {})
     await conn.execute(sa.update(db.tasks).where(T.id == t["id"]).values(**values))
+
+
+class DocIn(BaseModel):
+    id: str
+    meta: str
+    content: str
+    notice: str | None = None
+
+
+@router.post("/api/tasks/{tid}/docs")
+async def add_doc(tid: str, b: DocIn, c: Caller = Depends(caller)):
+    """A document added to a lite task after its creation: its name and size (meta) and its content, each encrypted."""
+    lite_mode()
+    async with db.transaction() as conn:
+        t = await member_task(conn, tid, c, lock=True)
+        check_id(b.id, "document id")
+        if await db.one(conn, sa.select(D.id).where(D.task_id == tid, D.id == b.id)):
+            raise HTTPException(409, "a document with this id exists")
+        used = (await conn.execute(sa.select(sa.func.coalesce(sa.func.sum(D.bytes), 0))
+                                   .where(D.task_id == tid))).scalar_one()
+        if used + len(b.content) > MAX_TASK_DOCS_BYTES:
+            raise HTTPException(413, "the task has no room for this document")
+        doc = {"task_id": tid, "id": b.id, "by": c.id, "meta": b.meta, "content": b.content, "bytes": len(b.content),
+               "added_at": time.time()}
+        await conn.execute(sa.insert(db.task_docs).values(**doc))
+        await add_notification(conn, t["team_id"], await task_member_ids(conn, tid), c.id, "doc", task=tid,
+                               notice=b.notice)
+        await touch(conn, t)
+    await notify(t["team_id"])
+    return doc_view(doc)
+
+
+@router.get("/api/tasks/{tid}/docs/{did}")
+async def get_doc(tid: str, did: str, c: Caller = Depends(caller)):
+    async with db.transaction() as conn:
+        await member_task(conn, tid, c)
+        d = await db.one(conn, sa.select(D.id, D.by, D.content).where(D.task_id == tid, D.id == did))
+    if not d:
+        raise HTTPException(404, "document not found")
+    return d
+
+
+@router.delete("/api/tasks/{tid}/docs/{did}")
+async def remove_doc(tid: str, did: str, c: Caller = Depends(caller)):
+    async with db.transaction() as conn:
+        t = await member_task(conn, tid, c, lock=True)
+        d = await db.one(conn, sa.select(D.by).where(D.task_id == tid, D.id == did))
+        if not d:
+            raise HTTPException(404, "document not found")
+        admin = await db.one(conn, sa.select(db.team_members.c.admin).where(
+            db.team_members.c.team_id == t["team_id"], db.team_members.c.user_id == c.id))
+        if d["by"] != c.id and not (admin and admin["admin"]):
+            raise HTTPException(403, "only the member who added a document, or an admin, removes it")
+        await conn.execute(sa.delete(db.task_docs).where(D.task_id == tid, D.id == did))
+        await touch(conn, t)
+    await notify(t["team_id"])
+    return {"removed": did}
 
 
 class LinkIn(BaseModel):

@@ -182,6 +182,17 @@ chat_entries = sa.Table(
     sa.Index("ix_chat_entries_task_rev", "task_id", "rev"),
 )
 
+task_docs = sa.Table(
+    "task_docs", metadata,
+    sa.Column("task_id", ID, sa.ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True),
+    sa.Column("id", ID, primary_key=True),
+    sa.Column("by", ID, nullable=False),
+    sa.Column("meta", sa.Text, nullable=False),
+    sa.Column("content", sa.Text, nullable=False),
+    sa.Column("bytes", sa.Integer, nullable=False),
+    sa.Column("added_at", TIME, nullable=False),
+)
+
 chat_reads = sa.Table(
     "chat_reads", metadata,
     sa.Column("task_id", ID, sa.ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True),

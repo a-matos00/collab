@@ -10,6 +10,7 @@ import time
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from test_flow import SERVER, Laptop, rows, run, server, server_client, stored_text, world
 
 import e2e
@@ -511,6 +512,60 @@ def test_a_task_made_with_a_repository_and_a_spec_gives_both_to_ask_ai(lite_worl
         assert seen_files == [("docs/flow.pdf", PDF), ("docs/limits.xlsx", XLSX), ("docs/tools/tool.zip", b"PK\x03\x04zip")]
         assert "docs/limits.xlsx; its text:)\n## Sheet: Limits\nCountry\tMax refund\nHR\t500" in prompts[0]
         await ana.call("POST", "/api/tasks", {"name": "x", "docs": [{"name": "bad.docx", "data": "bm90IGEgemlw"}]}, expect=400)
+
+    run(scenario())
+
+
+def test_documents_are_added_to_a_task_later_and_removed_by_who_added_them_or_an_admin(lite_world, monkeypatch):
+    prompts = []
+
+    async def fake_claude(prompt, cwd, config_dir, repos=()):
+        prompts.append(prompt)
+        return "ok"
+
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        monkeypatch.setattr(ana.mod.fresh, "run_claude", fake_claude)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow", "docs": [{"name": "spec.md", "text": "v1"}]})
+        tid = task["id"]
+        await ben.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": tid}))["link"]})
+
+        limits = "Refunds over 500 EUR need a second approval"
+        await ben.call("POST", f"/api/tasks/{tid}/docs", {"docs": [
+            {"name": "notes/limits.md", "text": limits}, {"name": "flow.pdf", "data": base64.b64encode(PDF).decode()}]})
+        await ben.call("POST", f"/api/tasks/{tid}/docs", {"docs": [{"name": "spec.md", "text": "v2"}]}, expect=409)
+        await ben.call("POST", f"/api/tasks/{tid}/docs", {"docs": [{"name": "big.md", "text": "a" * 200_000}]}, expect=400)
+        await ben.call("POST", f"/api/tasks/{tid}/docs", {"docs": [{"name": "blank.md", "text": " "}]}, expect=400)
+
+        docs = (await my_task(ana, tid))["docs"]
+        assert [(d["name"], d["size"], d.get("by"), d.get("removable")) for d in docs] == [
+            ("spec.md", 2, None, None), ("notes/limits.md", len(limits), "Ben", True), ("flow.pdf", len(PDF), "Ben", True)]
+        assert [d.get("removable") for d in (await my_task(ben, tid))["docs"]] == [None, True, True]
+        assert (await ana.call("GET", f"/api/tasks/{tid}/doc", params={"id": docs[1]["id"]})).text == limits
+        pdf = await ana.call("GET", f"/api/tasks/{tid}/doc", params={"id": docs[2]["id"]})
+        assert pdf.content == PDF and pdf.headers["content-security-policy"] == "sandbox"
+        notes = (await ana.call("GET", "/api/state"))["notifications"]
+        assert any(n["kind"] == "doc" and n["text"] == "Ben added 2 documents to Refund flow" for n in notes)
+        stored = await stored_text()
+        assert "notes/limits.md" not in stored and "second approval" not in stored
+
+        await ana.call("POST", f"/api/tasks/{tid}/ask", {"question": "when is a second approval needed?"})
+        assert "### notes/limits.md\n" + limits in prompts[0] and "### spec.md\nv1" in prompts[0]
+
+        cleo = await laptop("Cleo", lite_world)
+        await cleo.call("GET", f"/api/tasks/{tid}/doc", params={"id": docs[1]["id"]}, expect=404)
+        with pytest.raises(HTTPException) as refused:  # only the task's members may fetch a document, even encrypted
+            await cleo.gw.get(f"/api/tasks/{tid}/docs/{docs[1]['id']}")
+        assert refused.value.status_code in (403, 404)
+
+        await ben.call("DELETE", f"/api/tasks/{tid}/docs/{docs[1]['id']}")
+        await ana.call("DELETE", f"/api/tasks/{tid}/docs/{docs[2]['id']}")
+        assert [d["name"] for d in (await my_task(ben, tid))["docs"]] == ["spec.md"]
+        await ana.call("POST", f"/api/tasks/{tid}/docs", {"docs": [{"name": "plan.md", "text": "ship it"}]})
+        plan = (await my_task(ben, tid))["docs"][1]
+        assert plan["name"] == "plan.md" and not plan["removable"]
+        await ben.call("DELETE", f"/api/tasks/{tid}/docs/{plan['id']}", expect=403)
 
     run(scenario())
 

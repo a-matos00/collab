@@ -785,26 +785,7 @@ async def create_task(request: Request):
         if not m:
             fail(400, "the repository must be a GitHub address like https://github.com/owner/name, or owner/name")
         repo = m[1]
-    docs = []
-    for d in b.get("docs") or []:
-        dname = doc_path(str((d or {}).get("name") or ""))
-        if not dname:
-            continue
-        if (d or {}).get("data"):  # any other file, as base64
-            try:
-                raw = base64.b64decode(str(d["data"]), validate=True)
-            except ValueError:
-                fail(400, f"{dname} could not be read")
-            if raw:
-                doc = {"name": dname, "data": base64.b64encode(raw).decode()}
-                try:  # Word, Excel and PowerPoint files also keep their text, which Ask AI reads
-                    if (text := office.text_of(dname, raw)) is not None:
-                        doc["text"] = text
-                except office.OfficeError as e:
-                    fail(400, str(e))
-                docs.append(doc)
-        elif str((d or {}).get("text") or "").strip():
-            docs.append({"name": dname, "text": str(d["text"])})
+    docs = parse_docs(b.get("docs"))
     if sum(doc_size(d) for d in docs) > MAX_TASK_DOC_BYTES:
         fail(400, f"the documents are too big: at most {MAX_TASK_DOC_BYTES // 1000} KB in all")
     out = await make_task(name, str(b.get("description") or "").strip(), repo, docs)
@@ -830,6 +811,31 @@ def doc_size(d: dict) -> int:
     return len(base64.b64decode(d["data"])) if d.get("data") else len(str(d.get("text", "")).encode())
 
 
+def parse_docs(picked: list | None) -> list[dict]:
+    """Documents picked in the UI: text as it is, any other file as base64; Office files also keep their text."""
+    docs = []
+    for d in picked or []:
+        dname = doc_path(str((d or {}).get("name") or ""))
+        if not dname:
+            continue
+        if (d or {}).get("data"):  # any other file, as base64
+            try:
+                raw = base64.b64decode(str(d["data"]), validate=True)
+            except ValueError:
+                fail(400, f"{dname} could not be read")
+            if raw:
+                doc = {"name": dname, "data": base64.b64encode(raw).decode()}
+                try:  # Word, Excel and PowerPoint files also keep their text, which Ask AI reads
+                    if (text := office.text_of(dname, raw)) is not None:
+                        doc["text"] = text
+                except office.OfficeError as e:
+                    fail(400, str(e))
+                docs.append(doc)
+        elif str((d or {}).get("text") or "").strip():
+            docs.append({"name": dname, "text": str(d["text"])})
+    return docs
+
+
 async def make_task(name: str, description: str = "", repo: str = "", docs: list | None = None) -> dict:
     details = {"name": name, "description": description} | ({"repo": repo} if repo else {}) | (
         {"docs": docs} if docs else {})
@@ -844,6 +850,79 @@ def task_details(tid: str, t: dict) -> dict:
     if not t.get("details"):
         return {}
     return gw.dec_json(tid, t["details"], "task", t["id"], "details", {}, t["createdBy"]) or {}
+
+
+def added_docs(tid: str, t: dict) -> list[dict]:
+    """Documents added to a task after its creation, each with its name and size as its author encrypted them."""
+    out = []
+    for d in t.get("docs") or []:
+        meta = gw.dec_json(tid, d["meta"], "taskdoc", f"{t['id']}:{d['id']}", "meta", None, d["by"])
+        if isinstance(meta, dict) and meta.get("name"):
+            out.append({"id": d["id"], "name": str(meta["name"]), "size": int(meta.get("size") or 0), "by": d["by"],
+                        "at": d["at"]})
+    return out
+
+
+doc_cache: dict[tuple[str, str], dict] = {}
+
+
+async def added_doc_content(tid: str, task: str, d: dict) -> dict | None:
+    """An added document's content, checked to come from the member who added it; documents never change."""
+    if (task, d["id"]) not in doc_cache:
+        got = await gw.get(f"/api/tasks/{task}/docs/{d['id']}")
+        doc = gw.dec_json(tid, got["content"], "taskdoc", f"{task}:{d['id']}", "content", None, d["by"])
+        if not isinstance(doc, dict) or doc.get("name") != d["name"]:
+            return None
+        doc_cache[(task, d["id"])] = doc
+    return doc_cache[(task, d["id"])]
+
+
+async def all_docs(tid: str, t: dict) -> list[dict]:
+    """A task's documents with their content: the ones it was created with, then the ones added later."""
+    async def content(d: dict) -> dict | None:
+        try:
+            return await added_doc_content(tid, t["id"], d)
+        except HTTPException:  # removed meanwhile, or the server is away: answer from the rest
+            return None
+
+    later = await asyncio.gather(*(content(d) for d in added_docs(tid, t)))
+    return (task_details(tid, t).get("docs") or []) + [d for d in later if d]
+
+
+@app.post("/api/tasks/{task}/docs")
+async def add_task_docs(task: str, request: Request):
+    lite_mode()
+    tid, t = await task_of(task)
+    docs = parse_docs((await body(request)).get("docs"))
+    if not docs:
+        fail(400, "no documents to add")
+    have = [{"name": x.get("name", ""), "size": doc_size(x)} for x in task_details(tid, t).get("docs") or []] + added_docs(tid, t)
+    names = {x["name"] for x in have}
+    for d in docs:
+        if d["name"] in names:
+            fail(409, f'the task already has a document named "{d["name"]}"')
+        names.add(d["name"])
+    if sum(x["size"] for x in have) + sum(doc_size(d) for d in docs) > MAX_TASK_DOC_BYTES:
+        fail(400, f"the documents are too big: a task holds at most {MAX_TASK_DOC_BYTES // 1000} KB in all")
+    shown, me = task_name(tid, t), gw.me["name"]
+    for d in docs:
+        did = e2e.new_id()
+        oid = f"{task}:{did}"
+        await gw.post(f"/api/tasks/{task}/docs", {
+            "id": did, "meta": gw.enc(tid, {"name": d["name"], "size": doc_size(d)}, "taskdoc", oid, "meta"),
+            "content": gw.enc(tid, d, "taskdoc", oid, "content"),
+            "notice": gw.notice(tid, "doc", task, f"{me} added {d['name']} to {shown}", f"{me} added {{n}} documents to {shown}")})
+    broadcast("update")
+    return {"added": [d["name"] for d in docs]}
+
+
+@app.delete("/api/tasks/{task}/docs/{did}")
+async def remove_task_doc(task: str, did: str):
+    await task_of(task)
+    await gw.api("DELETE", f"/api/tasks/{task}/docs/{did}")
+    doc_cache.pop((task, did), None)
+    broadcast("update")
+    return {"removed": did}
 
 
 @app.post("/local/team")
@@ -1106,7 +1185,10 @@ def task_out(tid: str, t: dict) -> dict:
         d = g.dec_json(tid, t["details"], "task", t["id"], "details", {}, t["createdBy"]) or {}
         out["name"], out["description"] = d.get("name") or UNREADABLE, d.get("description", "")
         out["repo"] = d.get("repo") or g.team_repos.get(tid, "")
-        out["docs"] = [{"name": x.get("name", ""), "size": doc_size(x)} for x in d.get("docs") or []]
+        admin = g.me["id"] in ((g.teams.get(tid) or {}).get("view") or {}).get("admins", [])
+        out["docs"] = [{"name": x.get("name", ""), "size": doc_size(x)} for x in d.get("docs") or []] + [
+            {"id": x["id"], "name": x["name"], "size": x["size"], "by": g.name(tid, x["by"]),
+             "removable": x["by"] == g.me["id"] or admin} for x in added_docs(tid, t)]
         out["createdBy"] = g.name(tid, t["createdBy"])
     else:
         out["name"] = f"{j['key']} {j.get('summary', '')}".strip() if j else UNREADABLE
@@ -1405,12 +1487,16 @@ async def add_comment(task: str, request: Request):
 
 
 @app.get("/api/tasks/{task}/doc")
-async def get_task_doc(task: str, name: str):
+async def get_task_doc(task: str, name: str = "", id: str = ""):
     tid, _t = await task_of(task)
     raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
-    doc = next((d for d in task_details(tid, raw).get("docs") or [] if d.get("name") == name), None)
+    if id:
+        later = next((d for d in added_docs(tid, raw) if d["id"] == id), None)
+        doc = later and await added_doc_content(tid, task, later)
+    else:
+        doc = next((d for d in task_details(tid, raw).get("docs") or [] if d.get("name") == name), None)
     if not doc:
-        fail(404, f'document "{name}" not found in task {task}')
+        fail(404, f'document "{name or id}" not found in task {task}')
     # what a teammate uploaded never runs on this page: text is shown as plain text, PDFs and photos inline, anything
     # else is downloaded, and the sandbox keeps scripts in any of them from running
     headers = {"x-content-type-options": "nosniff", "content-security-policy": "sandbox"}
@@ -1914,7 +2000,8 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
 
     raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
     details = task_details(tid, raw)
-    docs = fresh.docs_text(details.get("docs") or [])
+    task_docs = await all_docs(tid, raw) if raw else []
+    docs = fresh.docs_text(task_docs)
     present = [sid for sid in t["agents"] if sid in s["sessions"]]
     share = fresh.agent_share(len(present))
     agents = list(await asyncio.gather(*(material(sid) for sid in present)))
@@ -1929,7 +2016,7 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
               + f"\n\n## Chat\n{fresh.chat_text(t, s)}")
     with tempfile.TemporaryDirectory(prefix="collab-ask-") as empty:
         repos.link(Path(empty))
-        fresh.write_docs(details.get("docs") or [], Path(empty))
+        fresh.write_docs(task_docs, Path(empty))
         return await fresh.run_claude(prompt, Path(empty), config_dir, list(repos.used()))
 
 

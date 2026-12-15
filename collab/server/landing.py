@@ -372,7 +372,8 @@ def how(command: str) -> str:
     context of the task. Name it with <span class="k">/rename</span> in Claude Code, or from its popup in the chat.</p></li>
   <li><h3>More tasks, with their specs</h3>
     <p>In the app, the <b>+ New task</b> button makes another task. Give it a GitHub repository and attach documents
-    such as a functional spec, as text, PDF, Word, Excel, PowerPoint or images. Ask AI reads both.</p></li>
+    such as a functional spec, as text, PDF, Word, Excel, PowerPoint or images. Ask AI reads both. Add more documents
+    to a task later with <b>Add files</b> or <b>Add folder</b> under its description.</p></li>
   <li><h3>Chat and ask</h3>
     <p>The chat page shows the task's messages and contexts. Click a context to see what it shared. Press <b>Ask AI</b>
     to have a fresh Claude answer from all the contexts in the task.</p></li>
