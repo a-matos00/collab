@@ -569,12 +569,12 @@ const paused = (t) => t.jira?.done || t.archived;
 const jiraKey = (t) => (t.jira ? `<span class="jira-key"><a href="${esc(t.jira.url)}" target="_blank">${esc(t.jira.key)}</a> · ${esc(t.jira.status ?? '')}${t.archived ? ' · archived' : ''}${paused(t) ? ' · publishing paused' : ''}</span>` : '');
 
 const nameClass = (e) => (e.by === me ? (e.ai ? 'c-my-agent' : 'c-me') : (e.ai ? 'c-their-agent' : 'c-them'));
-const entryName = (e) => (e.ai ? (e.by === me ? 'Your AI' : `${uname(e.by)}'s AI`) : (e.by === me ? 'You' : uname(e.by)));
+const entryName = (e) => (e.ai ? `${uname(e.by)}'s AI` : uname(e.by));
 
 const newTaskButton = () => (lite ? `<button class="new-task" type="button" data-new-task title="New task"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>New task</button>` : '');
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new-task]')) openNewTask(); });
 
-const memberNames = (t) => [...t.members].sort((a, b) => (b === me) - (a === me)).map((u) => (u === me ? 'You' : esc(uname(u)))).join(', ');
+const memberNames = (t) => [...t.members].sort((a, b) => (b === me) - (a === me)).map((u) => esc(uname(u))).join(', ');
 
 function renderList() {
   const chats = myChats().sort((a, b) => lastAt(b) - lastAt(a));
@@ -639,7 +639,7 @@ function renderChat(t) {
   for (const [i, e] of entries.entries()) {
     if (e.at && dayKey(e.at) !== lastDay) { lastDay = dayKey(e.at); html += `<div class="day-divider">${dayLabel(e.at)}</div>`; }
     if (i === firstUnread) html += `<div class="unread-divider">${divider.count} unread ${divider.count === 1 ? 'message' : 'messages'}</div>`;
-    let sub = e.ask ? `for ${e.by === me ? 'your' : 'their'} AI` : '';
+    let sub = e.ask ? `for ${esc(uname(e.by))}'s AI` : '';
     if (e.ask && ASK_STATUS[e.status]) sub += ` · ${ASK_STATUS[e.status]}${e.status === 'failed' && e.error ? `: ${e.error}` : ''}`;
     const body = e.ai ? `<div class="md">${md(e.text)}</div>` : `<div class="line-text">${esc(e.text)}</div>`;
     html += line(e.at, entryName(e), body, { cls: nameClass(e), sub });
@@ -735,12 +735,10 @@ function renderChatView() {
     if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = rows.map(({ id, count, ids }) => {
       const a = agent(id);
       const mine = a?.owner === me;
-      const who = !a ? '' : mine ? 'You' : esc(uname(a.owner));
-      const remote = [id, ...ids].map((i) => agent(i)?.context?.remote).find(Boolean);
-      const repo = remote ? remote.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).slice(-2).join('/') : '';
+      const who = a ? esc(uname(a.owner)) : '';
       return `<div class="side-agent ctx-row" data-ctx="${id}" title="Show what it shared">
           <div class="head-agent"><span class="ellipsis grow ${mine ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span></div>
-          <div class="ctx-row-sub">By ${mine ? 'you' : who}${repo ? `, in the repository <b>${esc(repo)}</b>` : ''}${count > 1 ? ` · ${count} conversations` : ''}</div></div>`;
+          <div class="ctx-row-sub">${[who, count > 1 ? `${count} conversations` : ''].filter(Boolean).join(' · ')}</div></div>`;
     }).join('') + addAgentRow(t);
   }
 }
@@ -847,7 +845,7 @@ function renderTask() {
   let agents = '';
   for (const user of t.members) {
     const theirs = t.agents.filter((id) => agent(id)?.owner === user);
-    agents += `<div class="member">${user === me ? 'You' : esc(uname(user))}</div>`;
+    agents += `<div class="member">${esc(uname(user))}</div>`;
     agents += theirs.map((id) => {
       const action = user === me
         ? `<button class="btn small" data-unassign="${id}">Remove</button>`
@@ -918,9 +916,9 @@ function openContext(id) {
   loadContext();
 }
 
-function ctxLines(r, agentLabel) {
+function ctxLines(r, agentLabel, developer) {
   const t = r.t ? Date.parse(r.t) / 1000 : null;
-  if (r.role === 'developer') return line(t, 'You', `<div class="line-text">${esc(r.text)}</div>`, { cls: 'c-me' });
+  if (r.role === 'developer') return line(t, developer, `<div class="line-text">${esc(r.text)}</div>`, { cls: 'c-me' });
   if (r.role === 'agent') return line(t, agentLabel, `<div class="md">${md(r.text)}</div>`, { cls: 'c-my-agent' });
   if (r.role === 'edit') return line(t, '', `<div class="line-text muted">edited <span class="mono">${esc(r.text)}</span></div>`);
   if (r.role === 'error') return line(t, '', `<details class="ctx-tool"><summary>${esc(r.text.split('\n')[0])}</summary><pre>${esc(r.text)}</pre></details>`);
@@ -979,7 +977,7 @@ function renderContext() {
   const atBottom = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   const scrollTop = log?.scrollTop;
   const lines = ctxLoaded.id === s.id ? ctxLoaded.data.split('\n').filter(Boolean).map((l) => {
-    try { return ctxLines(JSON.parse(l), s.name); } catch { return ''; }
+    try { return ctxLines(JSON.parse(l), s.name, uname(s.owner)); } catch { return ''; }
   }).join('') : '';
   $('ctx').innerHTML = `
     <div class="ctx-head"><h1>${esc(s.name)}</h1>
@@ -1303,7 +1301,7 @@ async function renderTaskMembers() {
         <span class="fp" title="Compare with what ${label(m)} sees on that device">${esc(d.fingerprint)}</span>
         <span class="mdev-end">${d.trusted ? '' : '<span class="warn">Not verified</span>'}${d.thisDevice || !(t.admin || m.id === t.me) ? '' : `<button type="button" class="link-btn" data-remove-device="${esc(d.id)}" data-label="${esc(d.label)}">Remove</button>`}</span></div>`).join('') : '';
     return `<div class="mrow"><span class="avatar">${esc(initials(m.name))}</span>
-        <span class="mname ellipsis">${label(m)}${m.id === t.me ? ' <span class="faint">You</span>' : ''}${m.admin ? ' <span class="faint">Admin</span>' : ''}</span>
+        <span class="mname ellipsis">${label(m)}${m.admin ? ' <span class="faint">Admin</span>' : ''}</span>
         <span class="faint mcount">${plural(m.devices.length, 'device')}</span>
         ${actions ? `<div class="menu mmenu"><button type="button" class="menu-btn icon-btn" title="Manage ${label(m)}">⋯</button><div class="menu-list">${actions}</div></div>` : '<span class="mmenu"></span>'}</div>${devices}`;
   }).join('');
