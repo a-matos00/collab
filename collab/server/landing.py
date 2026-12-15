@@ -100,17 +100,40 @@ footer a { color: var(--muted); text-decoration: none; }
 .faq p { margin: 8px 0 0; color: var(--muted); }
 
 /* the problem, and how collab solves it: one row per problem */
-.band { max-width: 960px; margin: 0 auto; padding: 112px 0 0; }
+/* the problem, and how collab solves it: a scroll story; each problem appears, is struck out, and its fix arrives */
+.story { max-width: 1056px; margin: 0 auto; padding-top: 112px; }
 .eyebrow { margin: 0 0 12px; color: var(--accent); font: 13px/20px var(--mono); }
-.band h2 { margin: 0 0 40px; max-width: 22ch; font-size: 40px; line-height: 1.1; font-weight: 500; letter-spacing: -.02em; }
-.pairs { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); }
-.pair > div { padding: 24px 28px; }
-.pair .was { background: var(--deep); }
-.pair h3 { margin: 0 0 6px; font-size: 16px; line-height: 24px; font-weight: 500; }
-.pair p { margin: 0; color: var(--muted); font-size: 14px; line-height: 22px; }
-.pair .tag { display: block; margin-bottom: 8px; font: 12px/16px var(--mono); color: var(--faint); }
-.pair .now .tag { color: var(--accent); }
+.story h2 { margin: 0 0 40px; max-width: 22ch; font-size: 40px; line-height: 1.1; font-weight: 500; letter-spacing: -.02em; }
+.story-body { display: grid; grid-template-columns: 260px 1fr; gap: 64px; }
+.rail { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; align-content: start; }
+.rail li { display: grid; grid-template-columns: 32px 1fr; padding: 10px 0 10px 16px; border-left: 2px solid var(--line);
+           color: var(--faint); font-size: 14px; line-height: 20px; transition: color .4s var(--ease), border-color .4s var(--ease); }
+.rail li span { font: 12px/20px var(--mono); }
+.rail li.done { color: var(--muted); }
+.rail li.on { color: var(--fg); border-color: var(--accent); }
+.scenes { display: grid; gap: 48px; }
+.scene { display: grid; gap: 16px; }
+.was, .now { border-radius: 16px; padding: 28px 32px; }
+.was { background: var(--deep); border: 1px solid var(--line); }
+.now { background: var(--card); border: 1px solid var(--line); border-left: 2px solid var(--accent); }
+.scene .tag { display: block; margin-bottom: 12px; font: 12px/16px var(--mono); color: var(--faint); }
+.now .tag { color: var(--accent); }
+.scene h3 { margin: 0 0 8px; font-size: 26px; line-height: 34px; font-weight: 500; letter-spacing: -.01em; }
+.scene p { margin: 0; max-width: 46ch; color: var(--muted); font-size: 17px; line-height: 27px; }
+.strike { background: linear-gradient(var(--faint), var(--faint)) 0 55% / 0 2px no-repeat; transition: background-size .7s var(--ease); }
+
+.story.play { height: 440vh; padding-top: 0; }
+.play .stage { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; justify-content: center; }
+.play .scenes { position: relative; height: 400px; }
+.play .scene { position: absolute; inset: 0; align-content: start; opacity: 0; transform: translateY(48px);
+               transition: opacity .5s var(--ease), transform .7s var(--ease); pointer-events: none; }
+.play .scene.on { opacity: 1; transform: none; pointer-events: auto; }
+.play .scene.gone { transform: translateY(-48px); }
+.play .was { transition: opacity .6s var(--ease), transform .6s var(--ease); transform-origin: left top; }
+.play .now { opacity: 0; transform: translateY(32px); transition: opacity .6s var(--ease) .15s, transform .7s var(--ease) .15s; }
+.play .fixed .was { opacity: .5; transform: scale(.97); }
+.play .fixed .strike { background-size: 100% 2px; }
+.play .fixed .now { opacity: 1; transform: none; }
 .shown { padding-top: 112px; }
 .shown .caption { max-width: 1056px; margin: 16px auto 0; color: var(--faint); font-size: 14px; text-align: center; }
 .end { max-width: 680px; margin: 0 auto; padding: 128px 0 128px; text-align: center; }
@@ -121,9 +144,14 @@ footer a { color: var(--muted); text-decoration: none; }
 @media (max-width: 900px) {
   .preview { grid-template-columns: 1fr; height: auto; }
   .pv-side, .pv-ctx { display: none; }
-  .pair { grid-template-columns: 1fr; }
-  .band, .shown { padding-top: 80px; }
-  .band h2, .end h2 { font-size: 30px; }
+  .story-body { grid-template-columns: 1fr; }
+  .rail { display: none; }
+  .story, .shown { padding-top: 80px; }
+  .story h2, .end h2 { font-size: 30px; }
+  .scene h3 { font-size: 21px; line-height: 28px; }
+  .scene p { font-size: 15px; line-height: 24px; }
+  .play .scenes { height: 480px; }
+  .was, .now { padding: 20px 22px; }
 }
 @media (max-width: 600px) {
   nav, main, footer { padding-left: 16px; padding-right: 16px; }
@@ -214,9 +242,35 @@ PAIRS = [
 ]
 
 
-def pair(was_title: str, was: str, now_title: str, now: str) -> str:
-    return (f'<div class="pair"><div class="was"><span class="tag">The problem</span><h3>{was_title}</h3><p>{was}</p></div>'
+def scene(was_title: str, was: str, now_title: str, now: str) -> str:
+    return (f'<div class="scene"><div class="was"><span class="tag">The problem</span>'
+            f'<h3><span class="strike">{was_title}</span></h3><p>{was}</p></div>'
             f'<div class="now"><span class="tag">With collab</span><h3>{now_title}</h3><p>{now}</p></div></div>')
+
+
+# Plays the story while it is scrolled past; without JavaScript, or with reduced motion, every pair simply stays listed
+STORY_SCRIPT = """<script>
+(() => {
+  const story = document.getElementById('story');
+  if (!story || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  story.classList.add('play');
+  const scenes = [...story.querySelectorAll('.scene')], rail = [...story.querySelectorAll('.rail li')], n = scenes.length;
+  const update = () => {
+    const r = story.getBoundingClientRect();
+    const x = Math.min(n - 0.001, Math.max(0, -r.top / (r.height - innerHeight) * n));
+    const i = Math.floor(x), fixed = x - i > 0.4;
+    scenes.forEach((s, k) => {
+      s.classList.toggle('on', k === i);
+      s.classList.toggle('gone', k < i);
+      s.classList.toggle('fixed', k < i || (k === i && fixed));
+    });
+    rail.forEach((l, k) => { l.classList.toggle('on', k === i); l.classList.toggle('done', k < i); });
+  };
+  addEventListener('scroll', update, { passive: true });
+  addEventListener('resize', update);
+  update();
+})();
+</script>"""
 
 
 def landing(command: str) -> str:
@@ -226,11 +280,15 @@ def landing(command: str) -> str:
   {install_box(command)}
   <p class="hint">Mac or Linux. Paste it in a terminal in your project folder · <a href="/how">How it works</a></p>
 </section>
-<section class="band">
+<section class="story" id="story"><div class="stage">
   <p class="eyebrow">Problem and fix</p>
   <h2>Two developers, two Claudes, no shared memory</h2>
-  <div class="pairs">{"".join(pair(*p) for p in PAIRS)}</div>
-</section>
+  <div class="story-body">
+    <ol class="rail">{"".join(f"<li><span>0{i + 1}</span>{p[0]}</li>" for i, p in enumerate(PAIRS))}</ol>
+    <div class="scenes">{"".join(scene(*p) for p in PAIRS)}</div>
+  </div>
+</div></section>
+{STORY_SCRIPT}
 <section class="shown">
   {PREVIEW}
   <p class="caption">Ask AI read both conversations and found the conflict before it was merged.</p>
