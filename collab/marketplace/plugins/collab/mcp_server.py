@@ -28,6 +28,7 @@ Tools:
 - share_file / read_shared_file: files of a task, which are its Jira ticket's attachments.
 - set_ticket: share this conversation to the task of a Jira ticket (e.g. PROJ-123).
 - pause_sharing / resume_sharing: pause or resume publishing this conversation's context.
+- rename_context: rename this conversation's context, as teammates see it in the task.
 Never reveal secrets such as .env contents, keys or credentials."""
 
 LITE_INSTRUCTIONS = """This Claude Code conversation works for the signed-in developer in collab. Tasks are made in the
@@ -43,6 +44,7 @@ Tools:
 - get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
 - set_task: share this conversation to one of the developer's tasks, by its name or task_id.
 - pause_sharing / resume_sharing: pause or resume publishing this conversation's context.
+- rename_context: rename this conversation's context, as teammates see it in the task.
 Never reveal secrets such as .env contents, keys or credentials."""
 
 TASK_ID = {"type": "string", "description": "the task: its Jira ticket key (e.g. PROJ-123) or its task_id from get_tasks"}
@@ -125,6 +127,13 @@ TOOLS = [
         "name": "resume_sharing",
         "description": "Resume publishing this conversation's context.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "rename_context",
+        "description": "Rename this conversation's context, the name teammates see in the task, when your developer "
+                       "asks (e.g. 'rename this context to builder').",
+        "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "the new name"}},
+                        "required": ["name"]},
     },
 ]
 
@@ -286,6 +295,12 @@ def call_tool(name: str, a: dict):
     if name in ("pause_sharing", "resume_sharing"):
         api("POST", f"/api/sessions/{SESSION}/pause", {"paused": name == "pause_sharing"})
         return {"publishing": "paused" if name == "pause_sharing" else "resumed"}
+    if name == "rename_context":
+        new = str(a.get("name", "")).strip()
+        if not new:
+            raise ToolError("name is required")
+        api("POST", f"/api/sessions/{SESSION}/name", {"name": new})
+        return {"renamed": new}
     raise ToolError(f"unknown tool {name}")
 
 
