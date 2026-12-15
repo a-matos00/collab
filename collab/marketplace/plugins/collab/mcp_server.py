@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import re
@@ -211,8 +212,12 @@ def branch() -> str | None:
 
 
 def call_tool(name: str, a: dict):
+    global SESSION
     if name not in {t["name"] for t in tools()}:
         raise ToolError(f"unknown tool {name}")
+    # after /resume or /clear this process is in another conversation than the one it started with
+    with contextlib.suppress(ToolError, KeyError, TypeError):
+        SESSION = api("GET", f"/local/sessions/{urllib.parse.quote(SESSION)}/live")["id"]
     if a.get("task_id"):
         a = {**a, "task_id": task_id(a["task_id"])}
     if name == "get_tasks":

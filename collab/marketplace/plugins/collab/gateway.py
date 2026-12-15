@@ -2008,6 +2008,29 @@ async def link_pending(sid: str) -> None:
         await link_to_task(sid, await find_task(pending["task"]), pending.get("name"), pending.get("folder"))
 
 
+def live_session(sid: str) -> str:
+    """The conversation a Claude Code process is in now. Its MCP server keeps the id it started with, but /resume
+    (or /clear) moves the process to another conversation: that one is the open one with the same process id, the
+    one whose transcript changed last."""
+    known = gw.local_sessions.get(sid) or {}
+    pid = known.get("pid")
+    if not pid or known.get("open"):
+        return sid
+
+    def changed(s: str) -> float:
+        with contextlib.suppress(OSError, TypeError):
+            return Path(gw.local_sessions[s]["transcript"]).stat().st_mtime
+        return 0.0
+
+    same = [s for s, v in gw.local_sessions.items() if v.get("pid") == pid and v.get("open")]
+    return max(same, key=changed) if same else sid
+
+
+@app.get("/local/sessions/{sid}/live")
+async def get_live_session(sid: str):
+    return {"id": live_session(sid)}
+
+
 @app.post("/local/prompted")
 async def prompted(request: Request):
     """The conversation got its first prompt (or another): a link waiting for it is made now."""
