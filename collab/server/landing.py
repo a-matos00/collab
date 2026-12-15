@@ -1,4 +1,4 @@
-"""The lite server's own pages: a landing page that names the problem and how collab solves it, and a how-to page.
+"""The lite server's own pages: a landing page with the hook, three animated points and the app as it looks, and a how-to page.
 
 Design pass after unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
 """
@@ -42,37 +42,68 @@ h1 { margin: 0 auto 40px; max-width: 18ch; font-size: 58px; line-height: 1.04; f
 .k { font: 12px/16px var(--mono); padding: 2px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
      background: var(--raised); color: var(--fg); }
 
-/* the product, as it looks: one task's chat */
-.preview { margin: 0 auto; max-width: 1056px; border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
-           background: var(--card); display: grid; grid-template-columns: 220px 1fr 260px; height: 420px;
-           box-shadow: 0 24px 64px rgba(0,0,0,.4); }
-.pv-side { background: var(--deep); border-right: 1px solid var(--line); padding: 12px; }
-.pv-task { padding: 8px 12px; border-radius: 8px; margin-bottom: 4px; }
-.pv-task.on { background: var(--raised); box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
-.pv-task b { display: block; font-weight: 500; font-size: 14px; }
-.pv-task span { color: var(--faint); font-size: 12px; line-height: 16px; }
-.pv-chat { display: flex; flex-direction: column; min-width: 0; }
-.pv-head { height: 48px; display: flex; align-items: center; padding: 0 20px; border-bottom: 1px solid var(--line); font-weight: 500; }
-.pv-msgs { flex: 1; padding: 12px 0; overflow: hidden; }
-.pv-day { display: flex; align-items: center; gap: 12px; padding: 4px 20px 8px; color: var(--faint); font-size: 12px; }
-.pv-day::before, .pv-day::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-.pv-msg { display: grid; grid-template-columns: 44px 1fr; gap: 12px; padding: 8px 20px; }
-.pv-msg time { color: var(--faint); font: 12px/20px var(--mono); }
-.pv-msg b { font-weight: 500; font-size: 13px; }
-.pv-msg b.ai { color: var(--accent); }
-.pv-msg p { margin: 0; color: var(--muted); font-size: 14px; line-height: 20px; }
-.pv-msg p code { font: 12px var(--mono); background: var(--raised); padding: 1px 4px; border-radius: 4px; color: var(--fg); }
-.pv-bar { display: flex; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
-.pv-input { flex: 1; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--deep); color: var(--faint);
-            font-size: 14px; line-height: 34px; padding: 0 12px; }
-.pv-btn { height: 36px; padding: 0 12px; border-radius: 8px; font-size: 14px; line-height: 36px; background: var(--raised);
-          border: 1px solid var(--line); }
-.pv-ctx { border-left: 1px solid var(--line); padding: 12px 0; }
-.pv-ctx h4 { margin: 0 16px 8px; font-size: 13px; font-weight: 500; color: var(--muted); }
-.pv-row { padding: 8px 16px; border-top: 1px solid var(--line); }
-.pv-row b { display: block; font-weight: 500; font-size: 14px; }
-.pv-row span { color: var(--faint); font-size: 12px; line-height: 16px; }
-.pv-row span i { font-style: normal; color: var(--muted); }
+/* the product as it looks today: the app's own colours, one task open with its details, chat and contexts */
+.preview { --a-sunken: #0f0f10; --a-bg: #141415; --a-panel: #19191b; --a-raised: #232325; --a-line: rgba(237,237,237,.08);
+           --a-line2: rgba(237,237,237,.14); --a-text: #ededed; --a-muted: #a1a1a6; --a-faint: #85858b;
+           --me: #8fa8d8; --them: #8fbf9f; --my-ai: #d9a866; --their-ai: #d98a80;
+           margin: 0 auto; max-width: 1056px; border: 1px solid var(--a-line2); border-radius: 14px; overflow: hidden;
+           background: var(--a-bg); color: var(--a-text); font-size: 13px; line-height: 19px; box-shadow: 0 24px 64px rgba(0,0,0,.45); }
+.pv-top { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; background: var(--a-sunken);
+          border-bottom: 1px solid var(--a-line); }
+.pv-top b { font-weight: 500; font-size: 14px; }
+.pv-top .me { margin-left: auto; font: 12px var(--mono); color: var(--a-muted); }
+.pv-top svg { width: 15px; height: 15px; fill: none; stroke: var(--a-muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pv-grid { display: grid; grid-template-columns: 220px 1fr 220px; height: 500px; }
+.pv-list { background: var(--a-sunken); border-right: 1px solid var(--a-line); padding: 8px; }
+.pv-new { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; margin-bottom: 8px; border: 1px dashed var(--a-line2);
+          border-radius: 8px; color: var(--a-muted); }
+.pv-pair { position: relative; padding: 7px 12px; border-radius: 8px; margin-bottom: 2px; }
+.pv-pair.on { background: var(--a-raised); }
+.pv-pair.unread::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--a-muted); }
+.pv-pair div { display: flex; justify-content: space-between; }
+.pv-pair em { font-style: normal; color: #e3a857; font-size: 12px; }
+.pv-pair span { display: block; margin-top: 2px; color: var(--a-faint); font-size: 12px; line-height: 16px; }
+.pv-view { display: grid; grid-template-rows: auto auto 1fr auto; min-width: 0; }
+.pv-head { display: flex; align-items: center; height: 44px; padding: 0 20px; border-bottom: 1px solid var(--a-line); }
+.pv-head b { font-weight: 500; font-size: 15px; }
+.pv-btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; background: var(--a-raised);
+          border: 1px solid var(--a-line); font-size: 12px; white-space: nowrap; }
+.pv-head .pv-btn { margin-left: auto; }
+.pv-info { display: grid; gap: 6px; padding: 10px 20px 12px; border-bottom: 1px solid var(--a-line); font-size: 12px; color: var(--a-muted); }
+.pv-info .meta { display: flex; gap: 14px; }
+.pv-info .meta u { color: var(--a-text); text-decoration: none; }
+.pv-info p { margin: 0; color: var(--a-text); font-size: 13px; }
+.pv-chips { display: flex; gap: 6px; }
+.pv-chip { display: inline-flex; gap: 6px; height: 22px; align-items: center; padding: 0 8px; border: 1px solid var(--a-line); border-radius: 6px;
+           background: var(--a-panel); color: var(--a-text); font-size: 11px; }
+.pv-chip i { font-style: normal; color: var(--a-faint); }
+.pv-chat { padding: 4px 0; overflow: hidden; }
+.pv-day { display: flex; align-items: center; gap: 12px; padding: 8px 20px 2px; color: var(--a-faint); font-size: 11px; }
+.pv-day::before, .pv-day::after { content: ''; flex: 1; height: 1px; background: var(--a-line); }
+.pv-line { display: grid; grid-template-columns: 44px 1fr; gap: 10px; padding: 6px 20px; }
+.pv-line time { color: var(--a-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pv-line b { display: block; font-weight: 500; font-size: 12px; }
+.pv-line b small { margin-left: 8px; color: var(--a-faint); font-weight: 400; font-size: 11px; }
+.pv-line p { margin: 0; }
+.pv-line code { font: 12px var(--mono); background: var(--a-raised); padding: 0 4px; border-radius: 4px; }
+.c-me { color: var(--me); } .c-them { color: var(--them); } .c-my-ai { color: var(--my-ai); } .c-their-ai { color: var(--their-ai); }
+.pv-bar { display: flex; gap: 8px; align-items: flex-end; padding: 12px 20px; border-top: 1px solid var(--a-line); }
+.pv-input { flex: 1; height: 56px; padding: 6px 12px; border: 1px solid var(--a-line2); border-radius: 8px; background: var(--a-sunken); color: var(--a-faint); }
+.pv-btns { display: grid; gap: 6px; }
+.pv-btns .pv-btn { justify-content: space-between; gap: 14px; }
+.pv-btns .primary { background: var(--a-text); border-color: var(--a-text); color: var(--a-sunken); font-weight: 500; }
+.pv-btn kbd { font: 10px/12px var(--mono); padding: 0 3px; border: 1px solid currentColor; border-radius: 3px; opacity: .6; }
+.pv-side { background: var(--a-sunken); border-left: 1px solid var(--a-line); }
+.pv-tabs { padding: 8px; border-bottom: 1px solid var(--a-line); }
+.pv-tabs span { display: block; height: 30px; line-height: 30px; text-align: center; border-radius: 8px; background: var(--a-raised); }
+.pv-ctx { padding: 8px 16px; }
+.pv-ctx b, .pv-pair div { font-weight: 400; }
+.pv-ctx + .pv-ctx { border-top: 1px solid var(--a-line); }
+.pv-ctx span { display: block; margin-top: 2px; color: var(--a-faint); font-size: 12px; line-height: 16px; }
+.pv-typing { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
+.pv-typing i { width: 4px; height: 4px; border-radius: 50%; background: var(--my-ai); animation: blink 1.2s infinite; }
+.pv-typing i:nth-child(2) { animation-delay: .2s; } .pv-typing i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
 
 footer { max-width: 1120px; margin: 0 auto; padding: 24px 32px 48px; display: flex; justify-content: space-between; gap: 16px;
          flex-wrap: wrap; color: var(--faint); font-size: 13px; line-height: 20px; border-top: 1px solid var(--line); }
@@ -99,56 +130,68 @@ footer a { color: var(--muted); text-decoration: none; }
 .faq details[open] summary::after { content: '−'; }
 .faq p { margin: 8px 0 0; color: var(--muted); }
 
-/* the problem, and how collab solves it: one row per problem */
-/* the problem, and how collab solves it: a scroll story; each problem appears, is struck out, and its fix arrives */
-.story { max-width: 1056px; margin: 0 auto; padding-top: 112px; }
-.eyebrow { margin: 0 0 12px; color: var(--accent); font: 13px/20px var(--mono); }
-.story h2 { margin: 0 0 40px; max-width: 22ch; font-size: 40px; line-height: 1.1; font-weight: 500; letter-spacing: -.02em; }
-.story-body { display: grid; grid-template-columns: 260px 1fr; gap: 64px; }
-.rail { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; align-content: start; }
-.rail li { display: grid; grid-template-columns: 32px 1fr; padding: 10px 0 10px 16px; border-left: 2px solid var(--line);
-           color: var(--faint); font-size: 14px; line-height: 20px; transition: color .4s var(--ease), border-color .4s var(--ease); }
-.rail li span { font: 12px/20px var(--mono); }
-.rail li.done { color: var(--muted); }
-.rail li.on { color: var(--fg); border-color: var(--accent); }
-.scenes { display: grid; gap: 48px; }
-.scene { display: grid; gap: 16px; }
-.was, .now { border-radius: 16px; padding: 28px 32px; }
-.was { background: var(--deep); border: 1px solid var(--line); }
-.now { background: var(--card); border: 1px solid var(--line); border-left: 2px solid var(--accent); }
-.scene .tag { display: block; margin-bottom: 12px; font: 12px/16px var(--mono); color: var(--faint); }
-.now .tag { color: var(--accent); }
-.scene h3 { margin: 0 0 8px; font-size: 26px; line-height: 34px; font-weight: 500; letter-spacing: -.01em; }
-.scene p { margin: 0; max-width: 46ch; color: var(--muted); font-size: 17px; line-height: 27px; }
-.strike { background: linear-gradient(var(--faint), var(--faint)) 0 55% / 0 2px no-repeat; transition: background-size .7s var(--ease); }
-
-.story.play { height: 440vh; padding-top: 0; }
-.play .stage { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; justify-content: center; }
-.play .scenes { position: relative; height: 400px; }
-.play .scene { position: absolute; inset: 0; align-content: start; opacity: 0; transform: translateY(48px);
-               transition: opacity .5s var(--ease), transform .7s var(--ease); pointer-events: none; }
-.play .scene.on { opacity: 1; transform: none; pointer-events: auto; }
-.play .scene.gone { transform: translateY(-48px); }
-.play .was { transition: opacity .6s var(--ease), transform .6s var(--ease); transform-origin: left top; }
-.play .now { opacity: 0; transform: translateY(32px); transition: opacity .6s var(--ease) .15s, transform .7s var(--ease) .15s; }
-.play .fixed .was { opacity: .5; transform: scale(.97); }
-.play .fixed .strike { background-size: 100% 2px; }
-.play .fixed .now { opacity: 1; transform: none; }
-.shown { padding: 112px 0 128px; }
-.shown .caption { max-width: 1056px; margin: 16px auto 0; color: var(--faint); font-size: 14px; text-align: center; }
+/* three points, each a small looping scene; one row */
+.feats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; max-width: 1056px; margin: 0 auto; padding: 40px 0 0; }
+.feat { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.feat svg { display: block; width: 100%; height: auto; background: var(--deep); border-bottom: 1px solid var(--line); }
+.feat h3 { margin: 0; padding: 20px 24px 24px; font-size: 16px; line-height: 24px; font-weight: 500; }
+.feat svg text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.feat svg .mono { font-family: var(--mono); }
+.feat * { transform-box: fill-box; }
+.loop { animation-duration: 6s; animation-iteration-count: infinite; animation-timing-function: var(--ease); }
+/* 1: Maya stays focused while her context answers your question */
+.f1 .type { transform-origin: left center; animation-name: type; }
+@keyframes type { 0% { transform: scaleX(0); } 12%, 100% { transform: scaleX(1); } }
+.f1 .ask { animation-name: ask; }
+@keyframes ask { 0%, 14% { opacity: 0; transform: translateY(6px); } 20%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+.f1 .pkt { animation-name: pkt; animation-timing-function: linear; }
+@keyframes pkt { 0%, 24% { opacity: 0; transform: translateX(0); } 27% { opacity: 1; } 46% { opacity: 1; transform: translateX(48px); }
+                 49%, 100% { opacity: 0; transform: translateX(48px); } }
+.f1 .ans { animation-name: ans; }
+@keyframes ans { 0%, 50% { opacity: 0; transform: translateY(6px) scale(.96); } 56%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+.f1 .zz { animation: zz 2.4s ease-in-out infinite; }
+@keyframes zz { 0%, 100% { opacity: .35; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+/* 2: three people feed one task until it is done */
+.f2 .flow { stroke-dasharray: 3 7; animation: flow 1s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -10; } }
+.f2 .ring { stroke-dasharray: 189; transform: rotate(-90deg); transform-origin: center; animation-name: ring; }
+@keyframes ring { 0% { stroke-dashoffset: 189; opacity: 1; } 70%, 92% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+.f2 .done { animation-name: done; }
+@keyframes done { 0%, 70% { opacity: 0; transform: scale(.5); } 76%, 92% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
+.f2 .todo { animation-name: todo; }
+@keyframes todo { 0%, 66% { opacity: 1; } 72%, 96% { opacity: 0; } 100% { opacity: 1; } }
+.f2 .ping { transform-origin: center; animation-name: ping; animation-duration: 2s; animation-timing-function: ease-out; }
+@keyframes ping { 0% { opacity: .7; transform: scale(1); } 100% { opacity: 0; transform: scale(1.7); } }
+.f2 .p2 { animation-delay: .66s; } .f2 .p3 { animation-delay: 1.33s; }
+/* 3: plain text is locked on the laptop, and only the locked form travels */
+.f3 .plain { animation-name: plain; }
+@keyframes plain { 0%, 28% { opacity: 1; } 32%, 96% { opacity: 0; } 100% { opacity: 1; } }
+.f3 .cipher { animation-name: cipher; }
+@keyframes cipher { 0%, 28% { opacity: 0; } 32%, 96% { opacity: 1; } 100% { opacity: 0; } }
+.f3 .shackle { animation-name: shackle; }
+@keyframes shackle { 0%, 18% { transform: translateY(-5px); } 26%, 94% { transform: none; } 100% { transform: translateY(-5px); } }
+.f3 .lockbody { animation-name: lockc; }
+@keyframes lockc { 0%, 20% { fill: #1a1e28; } 26%, 94% { fill: #4fb3a9; } 100% { fill: #1a1e28; } }
+.f3 .bag { animation-name: bag; animation-timing-function: cubic-bezier(.65,0,.35,1); }
+@keyframes bag { 0%, 36% { opacity: 0; transform: translateX(0); } 40% { opacity: 1; } 68% { opacity: 1; transform: translateX(112px); }
+                 72%, 100% { opacity: 0; transform: translateX(112px); } }
+.f3 .led { animation-name: led; }
+@keyframes led { 0%, 68% { fill: #2a2f3a; } 72%, 92% { fill: #4fb3a9; } 100% { fill: #2a2f3a; } }
+@media (prefers-reduced-motion: reduce) {
+  .feat * { animation: none !important; }
+  .f1 .pkt, .f3 .plain, .f3 .bag, .f2 .ring { opacity: 0; }
+  .f2 .todo { opacity: 0; }
+}
+.shown { padding: 96px 0 128px; }
 
 @media (prefers-reduced-motion: reduce) { .hero { animation: none; } }
 @media (max-width: 900px) {
-  .preview { grid-template-columns: 1fr; height: auto; }
-  .pv-side, .pv-ctx { display: none; }
-  .story-body { grid-template-columns: 1fr; }
-  .rail { display: none; }
-  .story { padding-top: 80px; }
+  .pv-grid { grid-template-columns: 1fr; height: auto; }
+  .pv-list, .pv-side, .pv-info { display: none; }
   .shown { padding: 80px 0 96px; }
-  .story h2,   .scene h3 { font-size: 21px; line-height: 28px; }
-  .scene p { font-size: 15px; line-height: 24px; }
-  .play .scenes { height: 480px; }
-  .was, .now { padding: 20px 22px; }
+  .feats { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(260px, 80%); overflow-x: auto;
+           scroll-snap-type: x mandatory; padding-bottom: 8px; }
+  .feat { scroll-snap-align: start; }
 }
 @media (max-width: 600px) {
   nav, main, footer { padding-left: 16px; padding-right: 16px; }
@@ -157,7 +200,6 @@ footer a { color: var(--muted); text-decoration: none; }
   .doc h1 { font-size: 36px; }
   .sub { font-size: 17px; line-height: 26px; }
   .term .line { flex-direction: column; align-items: stretch; }
-  .pv-msg:nth-child(2), .pv-msg:nth-child(5) { display: none; }
 }
 """
 
@@ -192,82 +234,106 @@ def install_box(command: str) -> str:
 
 
 PREVIEW = """<div class="preview" aria-hidden="true">
-  <div class="pv-side">
-    <div class="pv-task on"><b>Refund flow</b><span>3 members · 14:12</span></div>
-    <div class="pv-task"><b>Billing export</b><span>2 members · 11:40</span></div>
-    <div class="pv-task"><b>Onboarding emails</b><span>2 members · Mon</span></div>
-  </div>
-  <div class="pv-chat">
-    <div class="pv-head">Refund flow</div>
-    <div class="pv-msgs">
-      <div class="pv-day">Today</div>
-      <div class="pv-msg"><time>13:58</time><div><b>Ben</b><p>Partial refunds are in on my side, tests pass</p></div></div>
-      <div class="pv-msg"><time>14:05</time><div><b>You</b><p>Does Ben's change handle refunds on cancelled orders?</p></div></div>
-      <div class="pv-msg"><time>14:06</time><div><b class="ai">Your AI</b><p>Yes. In <code>refunds/partial.py</code> Ben's context
-        skips cancelled orders and returns 409. Maya's context still calls the old endpoint in <code>checkout.ts</code>.</p></div></div>
-      <div class="pv-msg"><time>14:12</time><div><b>Maya</b><p>Switching checkout to the new endpoint now</p></div></div>
+  <div class="pv-top"><b>collab</b><span class="me">Ana</span>
+    <svg viewBox="0 0 24 24"><path d="M10.3 21a2 2 0 0 0 3.4 0"/><path d="M3.3 15.3A1 1 0 0 0 4 17h16a1 1 0 0 0 .7-1.7C19.4 14 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.4 6-2.7 7.3"/></svg></div>
+  <div class="pv-grid">
+    <div class="pv-list">
+      <div class="pv-new">+ New task</div>
+      <div class="pv-pair on"><div>Refund flow</div><span>Ana, Ben, Maya</span></div>
+      <div class="pv-pair unread"><div>Billing export<em>2</em></div><span>Ana, Ben</span></div>
+      <div class="pv-pair"><div>Onboarding emails</div><span>Ana, Maya</span></div>
     </div>
-    <div class="pv-bar"><div class="pv-input">Message</div><div class="pv-btn">Send</div><div class="pv-btn">Ask AI</div></div>
-  </div>
-  <div class="pv-ctx">
-    <h4>Contexts</h4>
-    <div class="pv-row"><b>Partial refunds</b><span>By Ben, in <i>acme/shop</i></span></div>
-    <div class="pv-row"><b>Checkout endpoint</b><span>By Maya, in <i>acme/shop</i></span></div>
-    <div class="pv-row"><b>Refund emails</b><span>By you, in <i>acme/mailer</i></span></div>
+    <div class="pv-view">
+      <div class="pv-head"><b>Refund flow</b><span class="pv-btn">Members</span></div>
+      <div class="pv-info">
+        <div class="meta"><span>Created by Maya · Dec 12</span><span>Repository <u>acme/shop</u></span><span>Hide details</span></div>
+        <p>Let support refund part of an order from the admin panel, and email the customer.</p>
+        <div class="pv-chips"><span class="pv-chip">refund-spec.pdf<i>84 KB</i></span><span class="pv-chip">api-notes.md<i>6 KB</i></span></div>
+      </div>
+      <div class="pv-chat">
+        <div class="pv-day">Today</div>
+        <div class="pv-line"><time>13:58</time><div><b class="c-them">Ben</b><p>Partial refunds are in on my side, tests pass</p></div></div>
+        <div class="pv-line"><time>14:05</time><div><b class="c-me">Ana<small>for Ana's AI</small></b><p>Does Ben's change handle cancelled orders?</p></div></div>
+        <div class="pv-line"><time>14:06</time><div><b class="c-my-ai">Ana's AI</b><p>Yes. In <code>refunds/partial.py</code> Ben's context skips
+          cancelled orders and returns 409. Maya's context still calls the old endpoint in <code>checkout.ts</code>.</p></div></div>
+        <div class="pv-line"><time>14:12</time><div><b class="c-them">Maya</b><p>Switching checkout to the new endpoint now</p></div></div>
+        <div class="pv-line"><time>14:13</time><div><b class="c-my-ai">Ana's AI<span class="pv-typing"><i></i><i></i><i></i></span></b></div></div>
+      </div>
+      <div class="pv-bar"><div class="pv-input">Message</div>
+        <div class="pv-btns"><span class="pv-btn primary">Send <kbd>Alt K</kbd></span><span class="pv-btn">Ask AI <kbd>Alt J</kbd></span></div></div>
+    </div>
+    <div class="pv-side">
+      <div class="pv-tabs"><span>Contexts</span></div>
+      <div class="pv-ctx"><b class="c-their-ai">Partial refunds</b><span>Ben</span></div>
+      <div class="pv-ctx"><b class="c-their-ai">Checkout endpoint</b><span>Maya</span></div>
+      <div class="pv-ctx"><b class="c-my-ai">Refund emails</b><span>Ana · 2 conversations</span></div>
+    </div>
   </div>
 </div>"""
 
+# 1: Maya keeps working, undisturbed; her context answers your question
+F1 = """<svg class="f1" viewBox="0 0 320 180" role="img" aria-label="Your question answered from a teammate's context, while she keeps working">
+  <rect x="16" y="34" width="124" height="116" rx="10" fill="#11141c" stroke="rgba(238,240,245,.1)"/>
+  <circle cx="30" cy="48" r="7" fill="#1a1e28"/><text x="30" y="51" font-size="8" fill="#eef0f5" text-anchor="middle">M</text>
+  <text x="42" y="51" font-size="9" fill="#a3a9b8">Maya's Claude</text>
+  <g class="zz"><path d="M104 20a5 5 0 1 0 6 6a4 4 0 0 1-6-6z" fill="#7a8296"/><text x="114" y="27" font-size="9" fill="#7a8296">focused</text></g>
+  <rect class="type loop" x="28" y="66" width="92" height="5" rx="2.5" fill="#2a2f3a"/>
+  <rect class="type loop" style="animation-delay:.4s" x="28" y="80" width="70" height="5" rx="2.5" fill="#2a2f3a"/>
+  <rect class="type loop" style="animation-delay:.8s" x="28" y="94" width="98" height="5" rx="2.5" fill="#4fb3a9" opacity=".55"/>
+  <rect class="type loop" style="animation-delay:1.2s" x="28" y="108" width="60" height="5" rx="2.5" fill="#2a2f3a"/>
+  <rect class="type loop" style="animation-delay:1.6s" x="28" y="122" width="84" height="5" rx="2.5" fill="#2a2f3a"/>
+  <g fill="#4fb3a9"><circle class="pkt loop" cx="140" cy="96" r="3"/><circle class="pkt loop" style="animation-delay:.25s" cx="140" cy="96" r="3"/>
+    <circle class="pkt loop" style="animation-delay:.5s" cx="140" cy="96" r="3"/></g>
+  <rect x="190" y="34" width="116" height="116" rx="10" fill="#11141c" stroke="rgba(238,240,245,.1)"/>
+  <text x="202" y="51" font-size="9" fill="#a3a9b8">You</text>
+  <g class="ask loop"><rect x="196" y="60" width="104" height="22" rx="8" fill="#1a1e28"/>
+    <text x="204" y="74" font-size="8.5" fill="#eef0f5">What did Maya change?</text></g>
+  <g class="ans loop"><rect x="196" y="90" width="104" height="44" rx="8" fill="rgba(79,179,169,.14)" stroke="rgba(79,179,169,.5)"/>
+    <text x="204" y="106" font-size="8.5" fill="#4fb3a9">From Maya's context</text><text x="204" y="122" font-size="8.5" fill="#eef0f5">Checkout uses the new API</text></g>
+</svg>"""
 
-PAIRS = [
-    ("Your Claude works blind",
-     "It only knows your conversation. Your teammate's Claude changed the API an hour ago, and yours still writes code "
-     "for the old one.",
-     "Every conversation is shared with the task",
-     "Use claude as usual. Each conversation on the task, with its code, is shared with the team while you work."),
-    ("Catching up means interrupting",
-     "To learn what a teammate's Claude did, you stop them, ask for a screenshot, or read a pasted log.",
-     "Ask AI knows what everyone did",
-     "A Claude on your laptop reads every teammate's conversation and code on the task, and answers in seconds."),
-    ("Decisions get lost",
-     "What was agreed is spread over terminals, chat apps and calls. Nobody can find it a week later.",
-     "One chat per task, next to the work",
-     "Messages and conversations live together, so Ask AI can tell you what was decided and why."),
-    ("Your code leaves your hands",
-     "Sharing AI conversations means trusting a server with your code and plans.",
-     "End-to-end encrypted",
-     "Everything is encrypted on your laptop. The server stores it, but cannot read it."),
+# 2: three teammates feed one task; it fills up and is done
+F2 = """<svg class="f2" viewBox="0 0 320 180" role="img" aria-label="Three teammates share what they know into one task until it is done">
+  <g stroke="#4fb3a9" stroke-width="1.5" fill="none" opacity=".7">
+    <path class="flow" d="M70 46 L130 78"/><path class="flow" d="M70 134 L130 102"/><path class="flow" d="M250 90 L192 90"/></g>
+  <g fill="none" stroke="#4fb3a9" stroke-width="1.5"><circle class="ping loop" cx="56" cy="40" r="16"/>
+    <circle class="ping loop p2" cx="56" cy="140" r="16"/><circle class="ping loop p3" cx="264" cy="90" r="16"/></g>
+  <g fill="#1a1e28" stroke="rgba(238,240,245,.14)"><circle cx="56" cy="40" r="16"/><circle cx="56" cy="140" r="16"/><circle cx="264" cy="90" r="16"/></g>
+  <g fill="#eef0f5" font-size="11" text-anchor="middle"><text x="56" y="44">A</text><text x="56" y="144">B</text><text x="264" y="94">M</text></g>
+  <g fill="#7a8296" font-size="9" class="mono"><text x="80" y="36">spec</text><text x="80" y="152">code</text><text x="214" y="76">tests</text></g>
+  <circle cx="160" cy="90" r="30" fill="#11141c" stroke="rgba(238,240,245,.1)" stroke-width="5"/>
+  <circle class="ring loop" cx="160" cy="90" r="30" fill="none" stroke="#4fb3a9" stroke-width="5" stroke-linecap="round"/>
+  <g class="todo loop" fill="#a3a9b8"><rect x="148" y="80" width="24" height="3" rx="1.5"/><rect x="148" y="88" width="18" height="3" rx="1.5"/>
+    <rect x="148" y="96" width="22" height="3" rx="1.5"/></g>
+  <path class="done loop" d="M148 90l8 8 16-16" stroke="#4fb3a9" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"""
+
+# 3: text is locked on the laptop; only the locked form reaches the server
+F3 = """<svg class="f3" viewBox="0 0 320 180" role="img" aria-label="Context is encrypted on your laptop; the server only gets the locked form">
+  <rect x="20" y="48" width="104" height="70" rx="6" fill="#11141c" stroke="rgba(238,240,245,.14)"/>
+  <path d="M10 124h124l-8 8H18z" fill="#1a1e28"/>
+  <text x="72" y="40" font-size="9" fill="#7a8296" text-anchor="middle">your laptop</text>
+  <g class="plain loop"><text x="32" y="72" font-size="10" fill="#eef0f5">refund rules</text><text x="32" y="88" font-size="10" fill="#a3a9b8">skip cancelled</text>
+    <text x="32" y="104" font-size="10" fill="#a3a9b8">orders: 409</text></g>
+  <g class="cipher loop mono" font-size="10" fill="#4fb3a9"><text x="32" y="72">7f#a9·c2e</text><text x="32" y="88">x0!Lq8·r4</text><text x="32" y="104">b3$·Zk91</text></g>
+  <g transform="translate(140 66)"><path class="shackle loop" d="M5 14V9a7 7 0 0 1 14 0v5" stroke="#a3a9b8" stroke-width="2" fill="none"/>
+    <rect class="lockbody loop" x="2" y="14" width="20" height="16" rx="3" stroke="#a3a9b8" stroke-width="1"/></g>
+  <g class="bag loop"><rect x="112" y="128" width="34" height="18" rx="5" fill="rgba(79,179,169,.18)" stroke="#4fb3a9"/>
+    <text x="129" y="141" font-size="9" fill="#4fb3a9" text-anchor="middle" class="mono">#$%</text></g>
+  <path d="M146 137h104" stroke="rgba(238,240,245,.12)" stroke-dasharray="3 5"/>
+  <g transform="translate(250 56)"><rect width="52" height="26" rx="5" fill="#11141c" stroke="rgba(238,240,245,.14)"/>
+    <rect y="32" width="52" height="26" rx="5" fill="#11141c" stroke="rgba(238,240,245,.14)"/>
+    <circle class="led loop" cx="42" cy="13" r="3"/><circle class="led loop" cx="42" cy="45" r="3"/>
+    <rect x="8" y="11" width="20" height="4" rx="2" fill="#2a2f3a"/><rect x="8" y="43" width="20" height="4" rx="2" fill="#2a2f3a"/></g>
+  <text x="276" y="48" font-size="9" fill="#7a8296" text-anchor="middle">server</text>
+  <text x="276" y="132" font-size="9" fill="#7a8296" text-anchor="middle">stores it,</text><text x="276" y="144" font-size="9" fill="#7a8296" text-anchor="middle">can't read it</text>
+</svg>"""
+
+FEATURES = [
+    (F1, "Access your team's chat context directly, without having to interrupt them"),
+    (F2, "Work together and share knowledge to solve complex tasks"),
+    (F3, "Context data is encrypted on your machine before being sent to the server"),
 ]
-
-
-def scene(was_title: str, was: str, now_title: str, now: str) -> str:
-    return (f'<div class="scene"><div class="was"><span class="tag">The problem</span>'
-            f'<h3><span class="strike">{was_title}</span></h3><p>{was}</p></div>'
-            f'<div class="now"><span class="tag">With collab</span><h3>{now_title}</h3><p>{now}</p></div></div>')
-
-
-# Plays the story while it is scrolled past; without JavaScript, or with reduced motion, every pair simply stays listed
-STORY_SCRIPT = """<script>
-(() => {
-  const story = document.getElementById('story');
-  if (!story || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  story.classList.add('play');
-  const scenes = [...story.querySelectorAll('.scene')], rail = [...story.querySelectorAll('.rail li')], n = scenes.length;
-  const update = () => {
-    const r = story.getBoundingClientRect();
-    const x = Math.min(n - 0.001, Math.max(0, -r.top / (r.height - innerHeight) * n));
-    const i = Math.floor(x), fixed = x - i > 0.4;
-    scenes.forEach((s, k) => {
-      s.classList.toggle('on', k === i);
-      s.classList.toggle('gone', k < i);
-      s.classList.toggle('fixed', k < i || (k === i && fixed));
-    });
-    rail.forEach((l, k) => { l.classList.toggle('on', k === i); l.classList.toggle('done', k < i); });
-  };
-  addEventListener('scroll', update, { passive: true });
-  addEventListener('resize', update);
-  update();
-})();
-</script>"""
 
 
 def landing(command: str) -> str:
@@ -277,18 +343,9 @@ def landing(command: str) -> str:
   {install_box(command)}
   <p class="hint">Mac or Linux. Paste it in a terminal in your project folder · <a href="/how">How it works</a></p>
 </section>
-<section class="story" id="story"><div class="stage">
-  <p class="eyebrow">Problem and fix</p>
-  <h2>Two developers, two Claudes, no shared memory</h2>
-  <div class="story-body">
-    <ol class="rail">{"".join(f"<li><span>0{i + 1}</span>{p[0]}</li>" for i, p in enumerate(PAIRS))}</ol>
-    <div class="scenes">{"".join(scene(*p) for p in PAIRS)}</div>
-  </div>
-</div></section>
-{STORY_SCRIPT}
+<section class="feats">{"".join(f'<div class="feat">{svg}<h3>{text}</h3></div>' for svg, text in FEATURES)}</section>
 <section class="shown">
   {PREVIEW}
-  <p class="caption">Ask AI read both conversations and found the conflict before it was merged.</p>
 </section>
 </main>""")
 
