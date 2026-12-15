@@ -134,11 +134,8 @@ footer a { color: var(--muted); text-decoration: none; }
 .play .fixed .was { opacity: .5; transform: scale(.97); }
 .play .fixed .strike { background-size: 100% 2px; }
 .play .fixed .now { opacity: 1; transform: none; }
-.shown { padding-top: 112px; }
+.shown { padding: 112px 0 128px; }
 .shown .caption { max-width: 1056px; margin: 16px auto 0; color: var(--faint); font-size: 14px; text-align: center; }
-.end { max-width: 680px; margin: 0 auto; padding: 128px 0 128px; text-align: center; }
-.end h2 { margin: 0 0 12px; font-size: 40px; line-height: 1.1; font-weight: 500; letter-spacing: -.02em; }
-.end p.sub { margin-bottom: 32px; }
 
 @media (prefers-reduced-motion: reduce) { .hero { animation: none; } }
 @media (max-width: 900px) {
@@ -146,9 +143,9 @@ footer a { color: var(--muted); text-decoration: none; }
   .pv-side, .pv-ctx { display: none; }
   .story-body { grid-template-columns: 1fr; }
   .rail { display: none; }
-  .story, .shown { padding-top: 80px; }
-  .story h2, .end h2 { font-size: 30px; }
-  .scene h3 { font-size: 21px; line-height: 28px; }
+  .story { padding-top: 80px; }
+  .shown { padding: 80px 0 96px; }
+  .story h2,   .scene h3 { font-size: 21px; line-height: 28px; }
   .scene p { font-size: 15px; line-height: 24px; }
   .play .scenes { height: 480px; }
   .was, .now { padding: 20px 22px; }
@@ -292,11 +289,6 @@ def landing(command: str) -> str:
 <section class="shown">
   {PREVIEW}
   <p class="caption">Ask AI read both conversations and found the conflict before it was merged.</p>
-</section>
-<section class="end">
-  <h2>Start in one line</h2>
-  <p class="sub">It installs what is missing, makes your first task and gives you a link to invite a teammate.</p>
-  {install_box(command)}
 </section>
 </main>""")
 
