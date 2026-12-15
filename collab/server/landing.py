@@ -1,4 +1,4 @@
-"""The lite server's own pages: a landing page whose centre is the one install line, and a how-to page.
+"""The lite server's own pages: a landing page that names the problem and how collab solves it, and a how-to page.
 
 Design pass after unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
 """
@@ -22,7 +22,7 @@ nav .links a:hover { color: var(--fg); }
 main { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
 .hero { padding: 64px 0 48px; text-align: center; animation: rise .4s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
-h1 { margin: 0 auto 20px; max-width: 16ch; font-size: 64px; line-height: 1.04; font-weight: 500; letter-spacing: -.03em; }
+h1 { margin: 0 auto 20px; max-width: 18ch; font-size: 58px; line-height: 1.04; font-weight: 500; letter-spacing: -.03em; }
 .sub { margin: 0 auto 40px; max-width: 36rem; color: var(--muted); font-size: 19px; line-height: 30px; }
 .install { max-width: 680px; margin: 0 auto; text-align: left; }
 .term { background: var(--deep); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
@@ -74,11 +74,6 @@ h1 { margin: 0 auto 20px; max-width: 16ch; font-size: 64px; line-height: 1.04; f
 .pv-row span { color: var(--faint); font-size: 12px; line-height: 16px; }
 .pv-row span i { font-style: normal; color: var(--muted); }
 
-.facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 32px 64px; max-width: 880px; margin: 0 auto; padding: 96px 0 128px; }
-.fact { display: grid; grid-template-columns: 18px 1fr; gap: 12px; }
-.fact svg { width: 18px; height: 18px; margin-top: 2px; fill: none; stroke: var(--faint); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.fact h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
-.fact p { margin: 0; color: var(--muted); font-size: 14px; line-height: 22px; }
 footer { max-width: 1120px; margin: 0 auto; padding: 24px 32px 48px; display: flex; justify-content: space-between; gap: 16px;
          flex-wrap: wrap; color: var(--faint); font-size: 13px; line-height: 20px; border-top: 1px solid var(--line); }
 footer a { color: var(--muted); text-decoration: none; }
@@ -104,11 +99,31 @@ footer a { color: var(--muted); text-decoration: none; }
 .faq details[open] summary::after { content: '−'; }
 .faq p { margin: 8px 0 0; color: var(--muted); }
 
+/* the problem, and how collab solves it: one row per problem */
+.band { max-width: 960px; margin: 0 auto; padding: 112px 0 0; }
+.eyebrow { margin: 0 0 12px; color: var(--accent); font: 13px/20px var(--mono); }
+.band h2 { margin: 0 0 40px; max-width: 22ch; font-size: 40px; line-height: 1.1; font-weight: 500; letter-spacing: -.02em; }
+.pairs { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); }
+.pair > div { padding: 24px 28px; }
+.pair .was { background: var(--deep); }
+.pair h3 { margin: 0 0 6px; font-size: 16px; line-height: 24px; font-weight: 500; }
+.pair p { margin: 0; color: var(--muted); font-size: 14px; line-height: 22px; }
+.pair .tag { display: block; margin-bottom: 8px; font: 12px/16px var(--mono); color: var(--faint); }
+.pair .now .tag { color: var(--accent); }
+.shown { padding-top: 112px; }
+.shown .caption { max-width: 1056px; margin: 16px auto 0; color: var(--faint); font-size: 14px; text-align: center; }
+.end { max-width: 680px; margin: 0 auto; padding: 128px 0 128px; text-align: center; }
+.end h2 { margin: 0 0 12px; font-size: 40px; line-height: 1.1; font-weight: 500; letter-spacing: -.02em; }
+.end p.sub { margin-bottom: 32px; }
+
 @media (prefers-reduced-motion: reduce) { .hero { animation: none; } }
 @media (max-width: 900px) {
   .preview { grid-template-columns: 1fr; height: auto; }
   .pv-side, .pv-ctx { display: none; }
-  .facts { grid-template-columns: 1fr; padding: 64px 0 96px; }
+  .pair { grid-template-columns: 1fr; }
+  .band, .shown { padding-top: 80px; }
+  .band h2, .end h2 { font-size: 30px; }
 }
 @media (max-width: 600px) {
   nav, main, footer { padding-left: 16px; padding-right: 16px; }
@@ -120,13 +135,6 @@ footer a { color: var(--muted); text-decoration: none; }
   .pv-msg:nth-child(2), .pv-msg:nth-child(5) { display: none; }
 }
 """
-
-ICON = {
-    "share": '<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/>',
-    "ask": '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
-    "repo": '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
-    "lock": '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
-}
 
 COPY_SCRIPT = """<script>
 for (const b of document.querySelectorAll('.copy')) b.onclick = async () => {
@@ -158,11 +166,6 @@ def install_box(command: str) -> str:
 </div></div>"""
 
 
-def fact(icon: str, title: str, text: str) -> str:
-    return (f'<div class="fact"><svg viewBox="0 0 24 24">{ICON[icon]}</svg>'
-            f"<div><h3>{title}</h3><p>{text}</p></div></div>")
-
-
 PREVIEW = """<div class="preview" aria-hidden="true">
   <div class="pv-side">
     <div class="pv-task on"><b>Refund flow</b><span>3 members · 14:12</span></div>
@@ -190,21 +193,54 @@ PREVIEW = """<div class="preview" aria-hidden="true">
 </div>"""
 
 
+PAIRS = [
+    ("Your Claude works blind",
+     "It only knows your conversation. Your teammate's Claude changed the API an hour ago, and yours still writes code "
+     "for the old one.",
+     "Every conversation is shared with the task",
+     "Use claude as usual. Each conversation on the task, with its code, is shared with the team while you work."),
+    ("Catching up means interrupting",
+     "To learn what a teammate's Claude did, you stop them, ask for a screenshot, or read a pasted log.",
+     "Ask AI knows what everyone did",
+     "A Claude on your laptop reads every teammate's conversation and code on the task, and answers in seconds."),
+    ("Decisions get lost",
+     "What was agreed is spread over terminals, chat apps and calls. Nobody can find it a week later.",
+     "One chat per task, next to the work",
+     "Messages and conversations live together, so Ask AI can tell you what was decided and why."),
+    ("Your code leaves your hands",
+     "Sharing AI conversations means trusting a server with your code and plans.",
+     "End-to-end encrypted",
+     "Everything is encrypted on your laptop. The server stores it, but cannot read it."),
+]
+
+
+def pair(was_title: str, was: str, now_title: str, now: str) -> str:
+    return (f'<div class="pair"><div class="was"><span class="tag">The problem</span><h3>{was_title}</h3><p>{was}</p></div>'
+            f'<div class="now"><span class="tag">With collab</span><h3>{now_title}</h3><p>{now}</p></div></div>')
+
+
 def landing(command: str) -> str:
     return shell("collab", f"""<main>
 <section class="hero">
-  <h1>Your team's Claude Code, shared as you work</h1>
-  <p class="sub">Each teammate's Claude Code conversations on a task, end-to-end encrypted, with a chat beside them
-  and a Claude that has read them all.</p>
+  <h1>Your Claude can't see what your teammate's Claude did</h1>
+  <p class="sub">So you build on old code, repeat decisions, and interrupt each other to catch up. collab shares every
+  Claude Code conversation on a task with your team, and answers questions about it.</p>
   {install_box(command)}
   <p class="hint">Mac or Linux. Paste it in a terminal in your project folder · <a href="/how">How it works</a></p>
 </section>
-{PREVIEW}
-<section class="facts">
-  {fact("share", "Use claude as usual", "Each conversation linked to a task becomes one of its contexts, and the team sees it as it goes")}
-  {fact("ask", "Ask AI", "A fresh Claude on your machine reads every context in the task and answers what was done, decided or built")}
-  {fact("repo", "One private repository", "collab can make the folder a private GitHub repository, push new commits, and give teammates access when they join")}
-  {fact("lock", "End-to-end encrypted", "Conversations and chat are encrypted on your laptop, so the server stores only what it cannot read")}
+<section class="band">
+  <p class="eyebrow">Problem and fix</p>
+  <h2>Two developers, two Claudes, no shared memory</h2>
+  <div class="pairs">{"".join(pair(*p) for p in PAIRS)}</div>
+</section>
+<section class="shown">
+  {PREVIEW}
+  <p class="caption">Ask AI read both conversations and found the conflict before it was merged.</p>
+</section>
+<section class="end">
+  <h2>Start in one line</h2>
+  <p class="sub">It installs what is missing, makes your first task and gives you a link to invite a teammate.</p>
+  {install_box(command)}
 </section>
 </main>""")
 
