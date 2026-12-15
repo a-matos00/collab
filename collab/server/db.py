@@ -112,7 +112,6 @@ sessions = sa.Table(
     sa.Column("name", sa.Text, nullable=False),
     sa.Column("folder", sa.Text),
     sa.Column("shared", sa.Boolean, nullable=False),
-    sa.Column("paused", sa.Boolean, nullable=False),
     sa.Column("registered_at", TIME, nullable=False),
     sa.Column("revoked_at", TIME),
     sa.Column("context_generation", sa.Integer),

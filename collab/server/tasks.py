@@ -109,7 +109,6 @@ async def link_session(b: LinkIn, c: Caller = Depends(caller)):
         existing = await db.one(conn, sa.select(db.sessions).where(db.sessions.c.id == b.id))
         await put_session(conn, b.id, t["team_id"], c,
                           existing["name"] if existing and existing["shared"] else b.name, b.folder)
-        await conn.execute(sa.update(db.sessions).where(db.sessions.c.id == b.id).values(paused=False))
         await add_task_member(conn, t["id"], c.id)
         updated = await conn.execute(sa.update(db.task_agents).where(TA.task_id == t["id"], TA.session_id == b.id)
                                      .values(proof=b.proof))

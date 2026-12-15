@@ -231,7 +231,7 @@ def how(command: str) -> str:
     context of the task. Name it with <span class="k">/rename</span> in Claude Code, or from its popup in the chat.</p></li>
   <li><h3>More tasks, with their specs</h3>
     <p>In the app, the <b>+ New task</b> button makes another task. Give it a GitHub repository and attach documents
-    such as a functional spec as text or Markdown. Ask AI reads both.</p></li>
+    such as a functional spec, as text, PDF, Word, Excel, PowerPoint or images. Ask AI reads both.</p></li>
   <li><h3>Chat and ask</h3>
     <p>The chat page shows the task's messages and contexts. Click a context to see what it shared. Press <b>Ask AI</b>
     to have a fresh Claude answer from all the contexts in the task.</p></li>
@@ -245,7 +245,5 @@ def how(command: str) -> str:
     <p>Only the members of the task. Everything is encrypted on your laptop before it is sent, and the server stores data it cannot read.</p></details>
   <details><summary>Does a slash command like /resume start a context</summary>
     <p>No. A conversation becomes a context only after a real message. Reopening Claude Code in the same project shows as the same context.</p></details>
-  <details><summary>Can I stop sharing for a while</summary>
-    <p>Yes. Ask Claude to pause sharing for the conversation, and to resume it later.</p></details>
 </div>
 </section></main>""")

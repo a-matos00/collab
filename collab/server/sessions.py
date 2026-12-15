@@ -24,7 +24,7 @@ def context_view(s: dict) -> dict | None:
 
 def session_view(s: dict) -> dict:
     return {"id": s["id"], "team": s["team_id"], "owner": s["owner"], "name": s["name"], "folder": s["folder"],
-            "shared": s["shared"], "paused": s["paused"], "registeredAt": s["registered_at"],
+            "shared": s["shared"], "registeredAt": s["registered_at"],
             "revokedAt": s["revoked_at"], "context": context_view(s)}
 
 
@@ -58,7 +58,7 @@ async def put_session(conn: AsyncConnection, sid: str, tid: str, c: Caller, name
             name=name, folder=folder or existing["folder"], shared=True, revoked_at=None))
     else:
         await conn.execute(sa.insert(db.sessions).values(
-            id=sid, team_id=tid, owner=c.id, name=name, folder=folder, shared=True, paused=False,
+            id=sid, team_id=tid, owner=c.id, name=name, folder=folder, shared=True,
             registered_at=time.time(), revoked_at=None))
     return await get_session(conn, sid)
 
@@ -142,20 +142,6 @@ async def unshare_session(sid: str, c: Caller = Depends(caller)):
     return session_view(s)
 
 
-class PauseIn(BaseModel):
-    paused: bool
-
-
-@router.post("/api/sessions/{sid}/pause")
-async def pause_session(sid: str, b: PauseIn, c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
-        await own_session(conn, sid, c, lock=True)
-        await conn.execute(sa.update(db.sessions).where(S.id == sid).values(paused=b.paused))
-        s = await get_session(conn, sid)
-    await notify(s["team_id"])
-    return session_view(s)
-
-
 class PresenceIn(BaseModel):
     sessions: list[str]
 
@@ -172,10 +158,6 @@ async def report_presence(b: PresenceIn, c: Caller = Depends(caller)):
     return {"live": sorted(own)}
 
 
-def publishing_paused(s: dict) -> bool:
-    return bool(s["paused"])
-
-
 def context_info(s: dict) -> dict:
     c = context_view(s) or {}
     return {"generation": c.get("generation", 0), "format": c.get("format", 1), "end": c.get("end", 0),
@@ -189,7 +171,7 @@ async def context_status(sid: str, c: Caller = Depends(caller)):
         tasks = list((await conn.execute(sa.select(db.task_agents.c.task_id)
                                          .where(db.task_agents.c.session_id == sid))).scalars())
     return {"id": sid, "team": s["team_id"], "owner": s["owner"], "shared": s["shared"],
-            "paused": publishing_paused(s), "tasks": tasks, **context_info(s)}
+            "tasks": tasks, **context_info(s)}
 
 
 class ContextIn(BaseModel):

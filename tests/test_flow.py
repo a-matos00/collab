@@ -620,7 +620,6 @@ def test_jira_tickets_reach_the_server_only_encrypted(world):
         JIRA.touch("PAY-1")
         await ana.mod.poll_jira(tid)
         assert (await ana.call("GET", "/api/sessions/s1/context/status"))["paused"]
-        assert not server.sessions.publishing_paused((await rows(sa.select(server.db.sessions)))[0])
 
         await sql(sa.update(tasks).where(tasks.c.id == task).values(jira_updated=tasks.c.jira_updated + 1))
         ana.restart()

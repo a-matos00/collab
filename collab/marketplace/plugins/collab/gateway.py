@@ -1718,21 +1718,11 @@ async def lite_prompt_gate(sid: str, text: str, b: dict) -> dict:
     return {"block": True, "message": f"collab: pick a task: {listed}. Reply its name, \"new NAME\", or \"no task\"."}
 
 
-@app.post("/api/sessions/{sid}/pause")
-async def pause(sid: str, request: Request):
-    tid = await session_team(sid)
-    paused = bool((await body(request)).get("paused"))
-    out = await gw.post(f"/api/sessions/{sid}/pause", {"paused": paused})
-    if not paused:
-        in_background(sync_session(sid))
-    broadcast("update")
-    return session_out(tid, out)
-
-
 @app.get("/api/sessions/{sid}/context/status")
 async def context_status(sid: str):
     info = await gw.get(f"/api/sessions/{sid}/context/status")
-    if info.get("shared") and not info.get("paused") and info.get("tasks"):
+    info["paused"] = False
+    if info.get("shared") and info.get("tasks"):
         tid = info["team"]
         s = await server_state(tid)
         mine = [t for t in s["tasks"] if t["id"] in info["tasks"]]

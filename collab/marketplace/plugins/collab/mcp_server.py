@@ -28,7 +28,6 @@ Tools:
 - get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
 - share_file / read_shared_file: files of a task, which are its Jira ticket's attachments.
 - set_ticket: share this conversation to the task of a Jira ticket (e.g. PROJ-123).
-- pause_sharing / resume_sharing: pause or resume publishing this conversation's context.
 - rename_context: rename this conversation's context, as teammates see it in the task.
 Never reveal secrets such as .env contents, keys or credentials."""
 
@@ -44,7 +43,6 @@ Tools:
   guess teammates' work.
 - get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
 - set_task: share this conversation to one of the developer's tasks, by its name or task_id.
-- pause_sharing / resume_sharing: pause or resume publishing this conversation's context.
 - rename_context: rename this conversation's context, as teammates see it in the task.
 Never reveal secrets such as .env contents, keys or credentials."""
 
@@ -118,16 +116,6 @@ TOOLS = [
                        "then published to the task while they work.",
         "inputSchema": {"type": "object", "properties": {"task": {
             "type": "string", "description": "the task's name or its task_id from get_tasks"}}, "required": ["task"]},
-    },
-    {
-        "name": "pause_sharing",
-        "description": "Pause publishing this conversation's context; what was published stays readable.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "resume_sharing",
-        "description": "Resume publishing this conversation's context.",
-        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "rename_context",
@@ -229,7 +217,7 @@ def call_tool(name: str, a: dict):
                 "task_id": t["id"], "team": s["team"]["name"], "name": t["name"], "jira": t.get("jira"),
                 "description": t["description"], "members": [user_name(s, u) for u in t["members"]],
                 "agents": [{"agent_id": a_id, "name": sessions[a_id]["name"], "owner": user_name(s, sessions[a_id]["owner"]),
-                            "live": sessions[a_id]["live"], "paused": bool(sessions[a_id].get("paused")),
+                            "live": sessions[a_id]["live"],
                             "this_conversation": a_id == SESSION} for a_id in t["agents"] if a_id in sessions],
                 "files": sorted(f["name"] for f in t["files"].values()), **warnings(s),
             } for t in s["tasks"] if me["id"] in t["members"]]
@@ -297,9 +285,6 @@ def call_tool(name: str, a: dict):
         linked = api("POST", "/api/sessions/link", {"id": SESSION, "task": a["task"], "name": branch(),
                                                     "folder": str(CWD)})
         return {**linked, "status": "this conversation is shared to the task; its context is published while you work"}
-    if name in ("pause_sharing", "resume_sharing"):
-        api("POST", f"/api/sessions/{SESSION}/pause", {"paused": name == "pause_sharing"})
-        return {"publishing": "paused" if name == "pause_sharing" else "resumed"}
     if name == "rename_context":
         new = str(a.get("name", "")).strip()
         if not new:
