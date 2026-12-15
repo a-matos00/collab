@@ -24,14 +24,16 @@ GIT_READ_COMMANDS = ("show", "diff", "ls-tree", "log")
 ASK_PROMPT = """You answer a developer's question about the work on a task that several developers build together, each
 with Claude Code. You only read; you never change files.
 
-Below: the task, with its repository and documents (like a functional spec) when it has them; for each context (a
-linked Claude Code conversation) its condensed form (developer prompts, Claude's answers, one line per tool call,
-errors) and the pushed commit of the branch it works on, with that branch's changes; the task's chat. Answer from
-this material. Uncommitted and unpushed work is not in the code, only in the conversation.
-The task's repository and each context's code section name a repository folder, inside your working folder. Read more
-code of a commit with `git -C <folder> show <commit>:<path>` and list its files with
-`git -C <folder> ls-tree -r --name-only <commit>`; run each git command on its own (loops, pipes, cd and && are
-refused).
+Below: the task, with its repository and its branches, and documents (like a functional spec) when it has them; for
+each context (a linked Claude Code conversation) its condensed form (developer prompts, Claude's answers, one line per
+tool call, errors) and the branch it is on now, with that branch's changes; the task's chat. Answer from this
+material. Uncommitted and unpushed work is not in the code, only in the conversation.
+Developers work on their own branches, and a conversation may have moved between branches: when it talks about work
+that is not on the branch it is on now, look for it on the other branches listed under the repository.
+The repository folder is inside your working folder, with every pushed branch as origin/<branch>. Read code with
+`git -C <folder> show origin/<branch>:<path>` (or a commit instead of origin/<branch>), list files with
+`git -C <folder> ls-tree -r --name-only origin/<branch>`, and see a branch's history with
+`git -C <folder> log origin/<branch>`; run each git command on its own (loops, pipes, cd and && are refused).
 Name the documents, contexts and files your answer is based on. When the material does not answer the question, say so.
 Answer in English, concisely."""
 
@@ -131,21 +133,41 @@ def write_docs(docs: list[dict], folder: Path) -> None:
             path.write_bytes(base64.b64decode(d["data"]))
 
 
-async def repo_text(repos: "Repos", repo: str) -> str:
-    """A line naming the task's GitHub repository (owner/name) and where Ask AI can read its default branch."""
+MAX_BRANCHES = 40
+
+
+async def repo_text(repos: "Repos", remote: str) -> str:
+    """The task's repository: where Ask AI reads it, its default branch and its pushed branches, newest first. A
+    remote is a URL or a GitHub owner/name."""
+    url = f"https://github.com/{remote}.git" if re.fullmatch(r"[\w.-]+/[\w.-]+", remote) else remote
+    shown = remote_key(url)
     try:
-        path = await repos.for_remote(f"https://github.com/{repo}.git")
+        path = await repos.for_remote(url)
         with contextlib.suppress(FreshRunError):
             async with FETCH_LOCK:
-                await git(path, "fetch", "--quiet", MIRROR_REMOTE)
+                await git(path, "fetch", "--quiet", "--prune", MIRROR_REMOTE)
+        default = None
         for ref in (f"{MIRROR_REMOTE}/HEAD", f"{MIRROR_REMOTE}/main", f"{MIRROR_REMOTE}/master"):
             with contextlib.suppress(FreshRunError):
-                head = (await git(path, "rev-parse", ref)).strip()
-                return (f"\nRepository: github.com/{repo}, repository folder {repos.name(path)}, "
-                        f"default branch at commit {head}")
-        return f"\nRepository: github.com/{repo}, repository folder {repos.name(path)} (its default branch is unknown)"
+                default = (await git(path, "rev-parse", "--abbrev-ref", ref)).strip()
+                break
+        branches = []
+        with contextlib.suppress(FreshRunError):
+            listed = await git(path, "for-each-ref", "--sort=-committerdate", f"--count={MAX_BRANCHES + 1}",
+                               "--format=%(refname) %(committerdate:short) %(subject)",
+                               f"refs/remotes/{MIRROR_REMOTE}/")
+            branches = [b.removeprefix("refs/remotes/") for b in listed.splitlines()
+                        if b and not b.startswith(f"refs/remotes/{MIRROR_REMOTE}/HEAD ")]
+        lines = [f"\nRepository: {shown}, repository folder {repos.name(path)}"
+                 + (f", default branch {default}" if default else "")]
+        if branches:
+            lines.append("Branches (newest first: name, date of its last commit, its message):")
+            lines += [f"- {b}" for b in branches[:MAX_BRANCHES]]
+            if len(branches) > MAX_BRANCHES:
+                lines.append(f"(older branches left out; list them with git -C {repos.name(path)} log --all)")
+        return "\n".join(lines)
     except FreshRunError as e:
-        return f"\nRepository: github.com/{repo} (it cannot be read here: {e})"
+        return f"\nRepository: {shown} (it cannot be read here: {e})"
 
 
 def render_entry(record: dict) -> list[str]:
@@ -284,14 +306,15 @@ async def agent_material(state: dict, sid: str, ctx: dict | None, repos: Repos, 
             continue
     code = "no pushed code (its branch has no upstream on origin)"
     if ctx.get("commit"):
-        where = f"branch {ctx.get('ref')} at commit {ctx['commit']}"
+        branch = re.sub(r"^refs/heads/", f"{MIRROR_REMOTE}/", ctx.get("ref") or "")
+        where = f"on branch {branch} now, at commit {ctx['commit']}"
         try:
             if not ctx.get("remote"):
                 raise FreshRunError("its remote is unknown")
             repo = await repos.for_remote(ctx["remote"])
             commit = await snapshot_commit(repo, ctx)
             if commit != ctx["commit"]:
-                where = (f"branch {ctx.get('ref')} at commit {commit} (its recorded commit {ctx['commit']} is no "
+                where = (f"on branch {branch} now, at commit {commit} (its recorded commit {ctx['commit']} is no "
                          f"longer on the remote: the branch was rewritten since)")
             where += f", repository folder {repos.name(repo)}"
             base = None

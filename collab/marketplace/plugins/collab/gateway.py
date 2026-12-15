@@ -1916,11 +1916,13 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
     raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
     details = task_details(tid, raw)
     docs = fresh.docs_text(details.get("docs") or [])
-    repo = details.get("repo") or gw.team_repos.get(tid)
-    repo_text = await fresh.repo_text(repos, repo) if repo else ""
     present = [sid for sid in t["agents"] if sid in s["sessions"]]
     share = fresh.agent_share(len(present))
     agents = list(await asyncio.gather(*(material(sid) for sid in present)))
+    # one task, one repository: the task's own, or else the one its contexts work in
+    repo = details.get("repo") or gw.team_repos.get(tid) or next(
+        (c["remote"] for c in (ask_cache.get(sid) for sid in present) if c and c.get("remote")), None)
+    repo_text = await fresh.repo_text(repos, repo) if repo else ""
     prompt = (f"{fresh.ASK_PROMPT}\n\nQUESTION (asked by {asker})\n{question}\n\n"
               f"## Task\n{fresh.task_text(t)}{repo_text}\n\n"
               + (f"## Task documents\n\n{docs}\n\n" if docs else "")
