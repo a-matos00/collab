@@ -299,7 +299,10 @@ def call_tool(name: str, a: dict):
         new = str(a.get("name", "")).strip()
         if not new:
             raise ToolError("name is required")
-        api("POST", f"/api/sessions/{SESSION}/name", {"name": new})
+        out = api("POST", f"/api/sessions/{SESSION}/name", {"name": new})
+        if out.get("linked") is False:
+            return {"renamed": new, "status": "this conversation is not in a task yet; its context gets this name "
+                                              "when it is linked to one (set_task)"}
         return {"renamed": new}
     raise ToolError(f"unknown tool {name}")
 

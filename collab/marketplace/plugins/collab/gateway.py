@@ -1507,7 +1507,15 @@ async def rename_session(sid: str, request: Request):
     name = str((await body(request)).get("name", "")).strip()
     if not name:
         fail(400, "name is required")
-    tid = await session_team(sid)
+    try:
+        tid = await session_team(sid)
+    except HTTPException as e:
+        if e.status_code != 404:
+            raise
+        # not in a task yet: the context takes the name when the conversation is linked to one
+        known = gw.local_sessions.get(sid, {})
+        remember_session(sid, name=name, **({"pending": {**known["pending"], "name": name}} if known.get("pending") else {}))
+        return {"name": name, "linked": False}
     out = await gw.post(f"/api/sessions/{sid}/name", {"name": gw.enc(tid, name, "session", sid, "name")})
     broadcast("update")
     return session_out(tid, out)
@@ -1535,6 +1543,7 @@ async def link(request: Request):
     b = await body(request)
     if gw.lite:
         task = await find_task(str(b.get("task") or ""))
+        b["name"] = gw.local_sessions.get(str(b.get("id")), {}).get("name") or b.get("name")
         if b.get("lazy"):
             # a conversation that starts in a linked folder joins the task at its first prompt: one opened and
             # closed without a word never shows up as an agent or in the chat
