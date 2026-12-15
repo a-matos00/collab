@@ -971,7 +971,7 @@ function renderContext() {
     const budget = Math.max(20000, 360000 / n), used = Math.min(1, c.bytes / budget);
     facts.push(['Context size', `<div class="ctx-size"><div class="ctx-bar"><div style="width:${Math.max(2, used * 100).toFixed(1)}%;background:hsl(${Math.round(120 * (1 - used))} 65% 45%)"></div></div>
       <span>${kb(c.bytes)} of ${kb(budget)}${used >= 1 ? ' · Ask AI reads only the newest part' : ''}</span></div>`]);
-    facts.push(['Code', c.commit ? `<span class="mono">${esc(c.commit)}</span> at <span class="mono">${esc(c.ref)}</span> on <span class="mono">${esc(c.remote ?? '')}</span>` : 'no pushed branch (the branch has no upstream on origin)']);
+    facts.push(['Branch', c.ref ? esc(c.ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, '')) : 'not pushed']);
   }
   const log = $('ctxLog');
   const atBottom = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
