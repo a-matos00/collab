@@ -22,7 +22,7 @@ nav .links a:hover { color: var(--fg); }
 main { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
 .hero { padding: 64px 0 48px; text-align: center; animation: rise .4s var(--ease) both; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
-h1 { margin: 0 auto 20px; max-width: 18ch; font-size: 58px; line-height: 1.04; font-weight: 500; letter-spacing: -.03em; }
+h1 { margin: 0 auto 40px; max-width: 18ch; font-size: 58px; line-height: 1.04; font-weight: 500; letter-spacing: -.03em; }
 .sub { margin: 0 auto 40px; max-width: 36rem; color: var(--muted); font-size: 19px; line-height: 30px; }
 .install { max-width: 680px; margin: 0 auto; text-align: left; }
 .term { background: var(--deep); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
@@ -222,9 +222,7 @@ def pair(was_title: str, was: str, now_title: str, now: str) -> str:
 def landing(command: str) -> str:
     return shell("collab", f"""<main>
 <section class="hero">
-  <h1>Your Claude can't see what your teammate's Claude did</h1>
-  <p class="sub">So you build on old code, repeat decisions, and interrupt each other to catch up. collab shares every
-  Claude Code conversation on a task with your team, and answers questions about it.</p>
+  <h1>Access your team's context. Collaborate seamlessly.</h1>
   {install_box(command)}
   <p class="hint">Mac or Linux. Paste it in a terminal in your project folder · <a href="/how">How it works</a></p>
 </section>
