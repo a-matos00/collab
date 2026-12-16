@@ -42,9 +42,9 @@ h1 { margin: 0 auto 40px; max-width: 18ch; font-size: 58px; line-height: 1.04; f
 .k { font: 12px/16px var(--mono); padding: 2px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
      background: var(--raised); color: var(--fg); }
 
-/* the product as it looks today: the app's own colours, one task open with its details, chat and contexts */
-.preview { --a-sunken: #0f0f10; --a-bg: #141415; --a-panel: #19191b; --a-raised: #232325; --a-line: rgba(237,237,237,.08);
-           --a-line2: rgba(237,237,237,.14); --a-text: #ededed; --a-muted: #a1a1a6; --a-faint: #85858b;
+/* the product as it looks today, in the app's colours (the same as this page's), one task open with its details, chat and contexts */
+.preview { --a-sunken: #07080d; --a-bg: #0b0d14; --a-panel: #11141c; --a-raised: #1a1e28; --a-line: rgba(238,240,245,.08);
+           --a-line2: rgba(238,240,245,.14); --a-text: #eef0f5; --a-muted: #a3a9b8; --a-faint: #7a8296;
            --me: #8fa8d8; --them: #8fbf9f; --my-ai: #d9a866; --their-ai: #d98a80;
            margin: 0 auto; max-width: 1056px; border: 1px solid var(--a-line2); border-radius: 14px; overflow: hidden;
            background: var(--a-bg); color: var(--a-text); font-size: 13px; line-height: 19px; box-shadow: 0 24px 64px rgba(0,0,0,.45); }
@@ -61,7 +61,7 @@ h1 { margin: 0 auto 40px; max-width: 18ch; font-size: 58px; line-height: 1.04; f
 .pv-pair.on { background: var(--a-raised); }
 .pv-pair.unread::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--a-muted); }
 .pv-pair div { display: flex; justify-content: space-between; }
-.pv-pair em { font-style: normal; color: #e3a857; font-size: 12px; }
+.pv-pair em { font-style: normal; color: var(--accent); font-size: 12px; }
 .pv-pair span { display: block; margin-top: 2px; color: var(--a-faint); font-size: 12px; line-height: 16px; }
 .pv-view { display: grid; grid-template-rows: auto auto 1fr auto; min-width: 0; }
 .pv-head { display: flex; align-items: center; height: 44px; padding: 0 20px; border-bottom: 1px solid var(--a-line); }

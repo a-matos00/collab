@@ -11,18 +11,18 @@
 <style>
 
   :root {
-    --sunken: #0f0f10;
-    --bg: #141415;
-    --panel: #19191b;
-    --raised: #232325;
-    --raised-hover: #2a2a2d;
-    --line: rgba(237, 237, 237, .08);
-    --line-strong: rgba(237, 237, 237, .14);
-    --text: #ededed;
-    --muted: #a1a1a6;
-    --faint: #85858b;
-    --accent: #e3a857;
-    --accent-line: rgba(227, 168, 87, .45);
+    --sunken: #07080d;
+    --bg: #0b0d14;
+    --panel: #11141c;
+    --raised: #1a1e28;
+    --raised-hover: #222735;
+    --line: rgba(238, 240, 245, .08);
+    --line-strong: rgba(238, 240, 245, .14);
+    --text: #eef0f5;
+    --muted: #a3a9b8;
+    --faint: #7a8296;
+    --accent: #4fb3a9;
+    --accent-line: rgba(79, 179, 169, .45);
     --ok: #4cc38a;
     --danger: #e5484d;
 
@@ -48,7 +48,7 @@
   [hidden] { display: none !important; }
   a { color: inherit; }
   svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-  :focus-visible { outline: 2px solid rgba(237, 237, 237, .5); outline-offset: 2px; }
+  :focus-visible { outline: 2px solid rgba(238, 240, 245, .5); outline-offset: 2px; }
 
   header { display: flex; align-items: center; gap: 24px; height: 48px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--sunken); }
   .brand { font-weight: 500; font-size: 16px; }
@@ -85,7 +85,7 @@
   .notif-empty { padding: 8px 12px; color: var(--faint); }
 
   .picker > .menu-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px 0 12px; background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); cursor: pointer; text-align: left; }
-  .picker > .menu-btn:hover { border-color: rgba(237, 237, 237, .24); }
+  .picker > .menu-btn:hover { border-color: rgba(238, 240, 245, .24); }
   .picker > .menu-btn span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .picker > .menu-btn .icon { color: var(--faint); }
   .picker .menu-list { max-height: 240px; overflow-y: auto; }
@@ -93,8 +93,8 @@
   textarea, input { background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 12px; }
   input { height: 32px; min-width: 0; }
   textarea { width: 100%; resize: vertical; min-height: 40px; }
-  textarea:hover, input:hover { border-color: rgba(237, 237, 237, .24); }
-  textarea:focus, input:focus { outline: none; border-color: rgba(237, 237, 237, .4); }
+  textarea:hover, input:hover { border-color: rgba(238, 240, 245, .24); }
+  textarea:focus, input:focus { outline: none; border-color: rgba(238, 240, 245, .4); }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px;
     background: var(--raised); border: 1px solid var(--line); border-radius: 8px; color: var(--text); cursor: pointer; white-space: nowrap; text-decoration: none;
