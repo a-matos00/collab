@@ -1543,8 +1543,7 @@ async def add_comment(task: str, request: Request):
 
 @app.get("/api/tasks/{task}/doc")
 async def get_task_doc(task: str, name: str = "", id: str = ""):
-    tid, _t = await task_of(task)
-    raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
+    tid, raw = await task_of(task)
     if id:
         later = next((d for d in added_docs(tid, raw) if d["id"] == id), None)
         doc = later and await added_doc_content(tid, task, later)
@@ -1863,7 +1862,8 @@ async def lite_prompt_gate(sid: str, text: str, b: dict) -> dict:
 async def context_status(sid: str):
     info = await gw.get(f"/api/sessions/{sid}/context/status")
     info["paused"] = False
-    if info.get("shared") and info.get("tasks"):
+    # only Jira pauses publishing (a done or archived ticket): lite has neither, so its sync needs no task state
+    if info.get("shared") and info.get("tasks") and not gw.lite:
         tid = info["team"]
         s = await server_state(tid)
         mine = [t for t in s["tasks"] if t["id"] in info["tasks"]]
@@ -2036,7 +2036,7 @@ async def cached_context(sid: str) -> dict:
 
 
 async def ask(tid: str, task: str, question: str, asker: str) -> str:
-    s = await team_state(tid)
+    s = await team_data(tid)
     t = next((x for x in s["tasks"] if x["id"] == task), None)
     if not t or gw.me["id"] not in t["members"]:
         fail(403, "join the task first")
@@ -2053,7 +2053,7 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
             ctx = None
         return await fresh.agent_material(s, sid, ctx, repos, share)
 
-    raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
+    raw = gw.states[tid]["tasks"].get(task) or {}  # as team_state just read it
     details = task_details(tid, raw)
     task_docs = await all_docs(tid, raw) if raw else []
     docs = fresh.docs_text(task_docs)
@@ -2113,7 +2113,7 @@ async def resume_asks() -> None:
 
 async def sync_session(sid: str, last_message: str | None = None) -> None:
     info = gw.local_sessions.get(sid)
-    if not info or not gw.session:
+    if not info or not info.get("transcript") or not gw.session:  # linked before any hook told where it is
         return
     user = {"id": gw.me["id"], "name": gw.me["name"]}
 
