@@ -49,3 +49,36 @@ def test_lite_mode_has_no_jira_tools(monkeypatch):
     monkeypatch.setattr(mcp_server, "api", lambda method, route, body=None, timeout=None: sent.append(body) or {})
     mcp_server.call_tool("set_task", {"task": "Refund flow"})
     assert sent[0]["task"] == "Refund flow"
+
+
+def test_lite_tools_read_all_tasks_with_one_call(monkeypatch):
+    import local
+
+    state = {"me": {"id": "u1", "name": "Ana"}, "team": None, "users": {"u1": {"name": "Ana"}}, "warnings": [],
+             "sessions": {"s1": {"name": "builder", "owner": "u1", "live": True}},
+             "tasks": [{"id": "t1", "name": "Refund flow", "description": "", "members": ["u1"], "agents": ["s1"],
+                        "files": {}, "jira": None},
+                       {"id": "t2", "name": "Invoices", "description": "", "members": ["u2"], "agents": [], "files": {},
+                        "jira": None}]}
+    routes = []
+
+    def call(method, route, body=None, timeout=None):
+        routes.append(route)
+        if route == "/api/state":
+            return state
+        if route.endswith("/live"):
+            return {"id": "s1"}
+        raise AssertionError(route)
+
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setattr(local, "call", call)
+    tasks = mcp_server.call_tool("get_tasks", {})
+    assert [t["name"] for t in tasks] == ["Refund flow"] and tasks[0]["agents"][0]["owner"] == "Ana"
+    assert [r for r in routes if not r.endswith("/live")] == ["/api/state"]
+
+    def signed_out(method, route, body=None, timeout=None):
+        raise local.GatewayError("not signed in", 401)
+
+    monkeypatch.setattr(local, "call", signed_out)
+    with pytest.raises(mcp_server.ToolError, match="not signed in to collab"):
+        mcp_server.states()

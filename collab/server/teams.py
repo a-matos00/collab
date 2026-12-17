@@ -34,20 +34,33 @@ async def team_devices(conn: AsyncConnection, tid: str) -> list[dict]:
 
 
 async def team_view(conn: AsyncConnection, team: dict) -> dict:
-    tid, now = team["id"], time.time()
-    everyone = await db.all_(conn, sa.select(db.team_members).where(TM.team_id == tid)
-                             .order_by(TM.joined_at, TM.user_id))
-    invites = await db.all_(conn, sa.select(db.invites).where(I.team_id == tid, I.expires_at > now)
-                            .order_by(I.created_at))
-    return {
-        "id": tid, "name": team["name"], "createdBy": team["created_by"], "createdAt": team["created_at"],
-        "keyVersion": team["key_version"], "members": [m["user_id"] for m in everyone if m["member"]],
-        "admins": [m["user_id"] for m in everyone if m["member"] and m["admin"]],
-        "users": {m["user_id"]: {"id": m["user_id"], "profile": m["profile"]} for m in everyone},
-        "devices": [device_view(d) for d in await team_devices(conn, tid)],
+    return (await team_views(conn, [team]))[0]
+
+
+async def team_views(conn: AsyncConnection, teams: list[dict]) -> list[dict]:
+    """The views of several teams, with three queries in all rather than three per team."""
+    ids, now = [t["id"] for t in teams], time.time()
+    everyone, devices, invites = ({tid: [] for tid in ids} for _ in range(3))
+    if not ids:
+        return []
+    for m in await db.all_(conn, sa.select(db.team_members).where(TM.team_id.in_(ids))
+                           .order_by(TM.joined_at, TM.user_id)):
+        everyone[m["team_id"]].append(m)
+    for d in await db.all_(conn, sa.select(db.team_devices).where(TD.team_id.in_(ids))
+                           .order_by(TD.added_at, TD.device_id)):
+        devices[d["team_id"]].append(d)
+    for i in await db.all_(conn, sa.select(db.invites).where(I.team_id.in_(ids), I.expires_at > now)
+                           .order_by(I.created_at)):
+        invites[i["team_id"]].append(i)
+    return [{
+        "id": t["id"], "name": t["name"], "createdBy": t["created_by"], "createdAt": t["created_at"],
+        "keyVersion": t["key_version"], "members": [m["user_id"] for m in everyone[t["id"]] if m["member"]],
+        "admins": [m["user_id"] for m in everyone[t["id"]] if m["member"] and m["admin"]],
+        "users": {m["user_id"]: {"id": m["user_id"], "profile": m["profile"]} for m in everyone[t["id"]]},
+        "devices": [device_view(d) for d in devices[t["id"]]],
         "invites": [{"id": i["id"], "emailSeal": i["email_seal"], "by": i["by"], "createdAt": i["created_at"],
-                     "expiresAt": i["expires_at"]} for i in invites],
-    }
+                     "expiresAt": i["expires_at"]} for i in invites[t["id"]]],
+    } for t in teams]
 
 
 async def key_packages(conn: AsyncConnection, tid: str) -> list[dict]:
@@ -58,13 +71,13 @@ async def key_packages(conn: AsyncConnection, tid: str) -> list[dict]:
 
 @router.get("/api/teams")
 async def list_teams(c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         teams = await db.all_(conn, sa.select(db.teams).join(db.team_members, TM.team_id == db.teams.c.id)
                               .join(db.team_devices, TD.team_id == db.teams.c.id)
                               .where(TM.user_id == c.id, TM.member, TD.device_id == c.device["id"],
                                      TD.removed_at.is_(None))
                               .order_by(db.teams.c.created_at))
-        return [await team_view(conn, t) for t in teams]
+        return await team_views(conn, teams)
 
 
 class RecoveryIn(BaseModel):
@@ -139,7 +152,7 @@ async def rename_team(tid: str, b: TeamNameIn, c: Caller = Depends(caller)):
 
 @router.get("/api/teams/{tid}/keys")
 async def team_keys(tid: str, c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         team = await team_access(conn, tid, c)
         recovery = (await conn.execute(sa.select(TD.recovery).where(TD.team_id == tid,
                                                                     TD.device_id == c.device["id"]))).scalar()
@@ -413,6 +426,7 @@ async def leave_team(tid: str, c: Caller = Depends(caller)):
         await team_access(conn, tid, c, lock=True)
         await leave(conn, tid, c.id)
     await notify(tid)
+    tell_users([c.id])  # the member's other devices, no longer told about the team, forget what they knew of it
     return {"left": True}
 
 
@@ -503,16 +517,22 @@ async def delete_account(c: Caller = Depends(caller)):
 
 
 @router.get("/api/teams/{tid}/state")
-async def team_state(tid: str, since: int = 0, c: Caller = Depends(caller)):
+async def team_state(tid: str, since: int = 0, known: str = "", c: Caller = Depends(caller)):
+    """known: tasks whose details the gateway kept from an earlier read; details never change, so with since they are
+    left out of those tasks (a task made with documents carries them in its details)."""
     n = db.notifications.c
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         team = await team_access(conn, tid, c)
         since = since if 0 < since <= team["rev"] else 0
+        tasks = await team_tasks(conn, tid, since)
+        if since and known:
+            kept = set(known.split(","))
+            tasks = [{k: v for k, v in t.items() if k != "details"} if t["id"] in kept else t for t in tasks]
         notes = await db.all_(conn, sa.select(db.notifications).where(n.user_id == c.id, n.team_id == tid,
                                                                       n.rev > since).order_by(n.seq.desc()))
         seen = list((await conn.execute(sa.select(db.seen.c.item).where(db.seen.c.user_id == c.id))).scalars())
         return {"team": await team_view(conn, team), "me": public_user(c.user), "seen": seen, "rev": team["rev"],
-                "since": since, "tasks": await team_tasks(conn, tid, since),
+                "since": since, "tasks": tasks,
                 "sessions": await team_sessions(conn, tid),
                 "notifications": [notification_view(x) for x in notes],
                 "jira": team["jira"]}

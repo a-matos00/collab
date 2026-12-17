@@ -39,6 +39,9 @@ STATIC = Path(__file__).parent / "static"
 SETTINGS_FILE = local.STATE / "settings.json"
 LOCK_FILE = local.STATE / "gateway.lock"
 RECONNECT_DELAY_SECONDS = 2
+# the server writes a keepalive on an idle event stream every 20 seconds: a stream silent for longer than this is taken
+# as dead (a NAT or proxy dropped it without closing it), so events may be missed and checked views are not trusted
+STREAM_SILENCE_SECONDS = 70
 NOTICES_KEPT = 200
 ROTATE_ATTEMPTS = 3
 INVITE_PREFIX = "collab-invite:"
@@ -110,6 +113,14 @@ class Gateway:
         self.granting = asyncio.Lock()
         self.asking: set[str] = set()
         self.background: set[asyncio.Task] = set()
+        # teams whose checked view is still the server's: read while the event stream was connected, and no change of
+        # the team was announced on it, nor made by this gateway, since. Those are not read again on each request.
+        self.current: set[str] = set()
+        # the same for a team's whole state (tasks, chat, conversations), and for the list of this device's teams
+        self.fresh: dict[str, dict] = {}
+        self.ids: list[str] | None = None
+        self.changes = 0
+        self.heard = 0.0  # time.monotonic() of the event stream's last line
 
 
     @property
@@ -121,10 +132,18 @@ class Gateway:
     async def api(self, method: str, route: str, **kwargs):
         self.me
         headers = {**kwargs.pop("headers", {}), "authorization": f"Bearer {self.session['token']}"}
+        writes, views = method != "GET", not route.startswith(KEEPS_TEAMS)
+        # a change of one task or conversation changes the state of its team alone (when it is known)
+        tid = None if views else self.team_of_route(route)
+        if writes:
+            self.changed(tid, views=views)
         try:
             r = await self.http.request(method, route, headers=headers, **kwargs)
         except httpx.HTTPError as e:
             fail(502, f"the collab server is not reachable: {e}")
+        finally:
+            if writes:  # also what was read while it ran may be from before it
+                self.changed(tid, views=views)
         if r.status_code == 401:
             self.signed_out()
         if r.is_error:
@@ -141,9 +160,35 @@ class Gateway:
     async def post(self, route: str, body: dict | None = None, **kwargs):
         return (await self.api("POST", route, json=body, **kwargs)).json()
 
+    def team_of_route(self, route: str) -> str | None:
+        parts = route.split("/")
+        if len(parts) > 4 and parts[2] == "tasks":
+            return self.task_team.get(parts[3])
+        if len(parts) > 4 and parts[2] == "sessions":
+            return self.session_team.get(parts[3])
+        return None
+
+    def changed(self, tid: str | None = None, views: bool = True) -> None:
+        """A team (or, without tid, any team) changed: its state, and unless views is False its view and the list of
+        teams, are read (and checked) again when next used. What was read before this, but is still on its way, is not
+        taken as current either."""
+        self.changes += 1
+        if tid:
+            self.fresh.pop(tid, None)
+            if views:
+                self.current.discard(tid)
+                if self.ids is not None and tid not in self.ids:
+                    self.ids = None
+        else:
+            self.fresh.clear()
+            if views:
+                self.current.clear()
+                self.ids = None
+
     def signed_out(self) -> None:
         self.session = None
         self.keychain.delete("session")
+        self.changed()
         self.teams.clear()
         self.states.clear()
         self.opened.clear()
@@ -156,8 +201,15 @@ class Gateway:
     def store_keys(self, tid: str, keys: dict[int, bytes]) -> None:
         self.keychain.set(f"team:{tid}", {str(v): e2e.b64e(k) for v, k in sorted(keys.items())})
 
-    async def team(self, tid: str, view: dict | None = None) -> dict:
+    async def team(self, tid: str, view: dict | None = None, read_at: int | None = None) -> dict:
+        """The team, checked: its keys and trusted devices from its whole history. The check runs again only when the
+        key version or the devices change. read_at: self.changes when `view` was requested from the server."""
         if view is None:
+            cached = self.teams.get(tid)
+            if cached and tid in self.current and self.listening():
+                await self.own_profile(tid, cached["view"])
+                return cached
+            read_at = self.changes
             view = next((v for v in await self.get("/api/teams") if v["id"] == tid), None)
             if view is None:
                 fail(404, "this device is not in that team")
@@ -167,6 +219,7 @@ class Gateway:
             cached["view"] = view
             self.open_view(tid, view)
             await self.own_profile(tid, view)
+            self.still_current(tid, read_at)
             return cached
         k = await self.get(f"/api/teams/{tid}/keys")
         if k["keyVersion"] != view["keyVersion"]:
@@ -194,7 +247,18 @@ class Gateway:
         self.open_view(tid, view)
         await self.own_profile(tid, view)
         self.note_changes(tid, view, roster)
+        self.still_current(tid, read_at)
         return self.teams[tid]
+
+    def still_current(self, tid: str, read_at: int | None) -> None:
+        if read_at is not None and read_at == self.changes and self.listening():
+            self.current.add(tid)
+
+    def listening(self) -> bool:
+        """The event stream is connected and was heard from recently, so a change of a team would have been announced.
+        (A server without keepalives is heard from only when something changes: its views are then reused for a
+        while after an event, and otherwise read again, as before.)"""
+        return self.connected.is_set() and time.monotonic() - self.heard < STREAM_SILENCE_SECONDS
 
     def open_view(self, tid: str, view: dict) -> None:
         for uid, u in view["users"].items():
@@ -358,6 +422,8 @@ class Gateway:
 
 
 gw: "Gateway" = None
+# server routes whose changes leave every team's view (members, devices, keys, invites, profiles) as it was
+KEEPS_TEAMS = ("/api/sessions", "/api/tasks/", "/api/presence", "/api/seen", "/api/notifications/")
 
 
 def unit() -> str:
@@ -458,29 +524,51 @@ async def server_events() -> None:
                     continue
                 if r.is_error:
                     raise httpx.HTTPError(f"HTTP {r.status_code}")
+                gw.changed()  # changes made while it was not connected were not announced
+                gw.heard = time.monotonic()
                 gw.connected.set()
                 gw.reported = None
                 await push_presence()
                 in_background(resume_asks())
                 sync_all()
-                event = "message"
-                async for line in r.aiter_lines():
-                    if not line:
+                event, keepalives, lines = "message", False, r.aiter_lines()
+                while True:
+                    try:
+                        # once the server has shown it sends keepalives, a silent stream is a dead one
+                        line = await asyncio.wait_for(anext(lines), STREAM_SILENCE_SECONDS if keepalives else None)
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError:
+                        raise httpx.ReadTimeout("no keepalive from the server; connecting again") from None
+                    gw.heard = time.monotonic()
+                    if line.startswith(":"):
+                        keepalives = True
+                    elif not line:
                         event = "message"
                     elif line.startswith("event:"):
                         event = line.removeprefix("event:").strip()
                     elif line.startswith("data:"):
-                        data = line.removeprefix("data:").strip()
-                        if event == "context":
-                            broadcast("context", data)
-                        else:
-                            broadcast("update")
-                            if gw.lite and gw.team_repos:
-                                in_background(grant_repo_access())
+                        server_event(event, line.removeprefix("data:").strip())
         except httpx.HTTPError as e:
             print(f"collab gateway: server events: {e}", file=sys.stderr, flush=True)
         gw.connected.clear()
+        gw.changed()
         await asyncio.sleep(RECONNECT_DELAY_SECONDS)
+
+
+def server_event(event: str, data: str) -> None:
+    """One event from the server: a conversation's new context, or a change of a team ("update:TEAM") or of the
+    member's teams ("update:")."""
+    if event == "context":
+        # a conversation's new context changes its context status in the states that show it, nothing else
+        for tid in [tid for tid, s in gw.fresh.items() if data in s["sessions"]]:
+            gw.changed(tid, views=False)
+        broadcast("context", data)
+        return
+    gw.changed(data.partition(":")[2] or None)
+    broadcast("update")
+    if gw.lite and gw.team_repos:
+        in_background(grant_repo_access())
 
 
 app = FastAPI()
@@ -488,6 +576,12 @@ app = FastAPI()
 
 def cookie_name() -> str:
     return f"collab_{gw.port}"
+
+
+@app.exception_handler(e2e.KeychainUnavailable)
+async def keychain_unreachable(_request: Request, e: e2e.KeychainUnavailable):
+    print(f"collab gateway: {e}", file=sys.stderr, flush=True)
+    return JSONResponse({"detail": f"the OS keychain is not reachable: unlock it, then run {local.CLI} status"}, 503)
 
 
 @app.middleware("http")
@@ -537,10 +631,15 @@ async def status():
     teams = []
     if gw.session:
         with contextlib.suppress(HTTPException):
-            for v in await gw.get("/api/teams"):
+            read_at = gw.changes
+            views = await gw.get("/api/teams")
+
+            async def checked(v: dict) -> dict | None:
                 with contextlib.suppress(HTTPException):
-                    await gw.team(v["id"], v)
-                    teams.append({"id": v["id"], "name": gw.dec(v["id"], v["name"], "team", v["id"], "name")})
+                    await gw.team(v["id"], v, read_at)
+                    return {"id": v["id"], "name": gw.dec(v["id"], v["name"], "team", v["id"], "name")}
+
+            teams = [t for t in await asyncio.gather(*(checked(v) for v in views)) if t]
     return {"server": gw.server, "mode": "lite" if gw.lite else "full", "profile": local.PROFILE, "port": gw.port,
             "signedIn": bool(gw.session),
             "user": (gw.session or {}).get("user"), "device": gw.device.id if gw.device else None,
@@ -555,7 +654,13 @@ def active_team(teams: list[dict]) -> str | None:
 
 
 async def team_ids() -> list[str]:
-    return [v["id"] for v in await gw.get("/api/teams")]
+    if gw.ids is not None and gw.listening():
+        return list(gw.ids)
+    read_at = gw.changes
+    ids = [v["id"] for v in await gw.get("/api/teams")]
+    if read_at == gw.changes and gw.listening():
+        gw.ids = ids
+    return list(ids)
 
 
 async def current_team(team: str | None = None) -> str:
@@ -672,6 +777,7 @@ async def login_done(id: str = "", code: str = "", error: str = ""):
     gw.keychain.set("device", device.to_json())
     gw.device = device
     gw.session = {"token": result["token"], "user": result["user"]}
+    gw.changed()  # another account or device: no view checked before is reused
     gw.keychain.set("session", gw.session)
     gw.login.update(state="done")
     broadcast("update")
@@ -700,6 +806,7 @@ async def register(request: Request):
     gw.keychain.set("device", device.to_json())
     gw.device = device
     gw.session = {"token": result["token"], "user": {"id": result["user"]["id"], "name": name, "email": ""}}
+    gw.changed()  # another account or device: no view checked before is reused
     gw.keychain.set("session", gw.session)
     broadcast("update")
     return {"signedIn": True, "user": gw.session["user"]}
@@ -1079,6 +1186,7 @@ async def set_admin(request: Request):
 
 
 def forget_team(tid: str) -> None:
+    gw.changed()
     for kept in (gw.teams, gw.states, gw.opened):
         kept.pop(tid, None)
     gw.keychain.delete(f"team:{tid}")
@@ -1291,11 +1399,19 @@ def strings(value) -> set[str]:
     return found
 
 
-async def server_state(tid: str) -> dict:
+async def server_state(tid: str, reuse: bool = False) -> dict:
+    """The team's state, its view checked. reuse: what was read before, when the event stream announced no change of
+    the team since (and this gateway made none)."""
+    if reuse and tid in gw.fresh and tid in gw.teams and gw.listening():
+        return gw.fresh[tid]
     while True:
         kept = gw.states.get(tid)
-        s = await gw.get(f"/api/teams/{tid}/state", params={"since": kept["rev"] if kept else 0})
-        await gw.team(tid, s["team"])
+        read_at = gw.changes
+        params = {"since": kept["rev"] if kept else 0}
+        if kept and (known := [t for t, x in kept["tasks"].items() if x.get("details")]):
+            params["known"] = ",".join(known)  # their details never change: a newer server leaves them out
+        s = await gw.get(f"/api/teams/{tid}/state", params=params)
+        await gw.team(tid, s["team"], read_at)
         kept = gw.states.get(tid)
         if s["since"] == 0 or (kept and kept["rev"] >= s["since"]):
             break
@@ -1307,7 +1423,8 @@ async def server_state(tid: str) -> dict:
         if old and old["rev"] > x["rev"]:
             continue
         entries = merge_entries(old["chat"]["entries"] if old else [], x["chat"]["entries"])
-        kept["tasks"][x["id"]] = {**x, "chat": {**x["chat"], "entries": entries}}
+        details = x["details"] if "details" in x else (old or {}).get("details")
+        kept["tasks"][x["id"]] = {**x, "details": details, "chat": {**x["chat"], "entries": entries}}
     for n in s["notifications"]:
         old = kept["notifications"].get(n["id"])
         if not old or old["rev"] <= n["rev"]:
@@ -1321,6 +1438,8 @@ async def server_state(tid: str) -> dict:
              "notifications": sorted(kept["notifications"].values(), key=lambda n: -n["rev"])}
     present = strings(whole)
     gw.opened[tid] = {k: v for k, v in gw.opened.get(tid, {}).items() if k[1] in present}
+    if read_at == gw.changes and gw.listening():
+        gw.fresh[tid] = whole
     return whole
 
 
@@ -1356,7 +1475,7 @@ async def team_state(team: str | None) -> dict:
 
 
 async def team_data(tid: str) -> dict:
-    s = await server_state(tid)
+    s = await server_state(tid, reuse=True)
     t = gw.teams[tid]
     sessions = {sid: session_out(tid, x) for sid, x in s["sessions"].items()}
     notices = [n for n in s["notifications"] if n["kind"] not in ("team", "device")]
@@ -1377,11 +1496,17 @@ async def all_tasks_state(ids: list[str]) -> dict:
     out = {"me": me, "device": gw.device.id, "lite": True, "cli": local.CLI, "team": None, "teams": [],
            "users": {me["id"]: me}, "seen": [], "tasks": [], "sessions": {}, "notifications": [],
            "jira": {"connected": False, "hasToken": False}}
-    for tid in ids:
+
+    async def one(tid: str) -> dict | None:
         try:
-            data = await team_data(tid)
+            return await team_data(tid)
         except HTTPException as e:
             problem(f"task space {tid}: {e.detail}")
+            return None
+
+    # each task is a team of its own: read them all at once, not one round trip after the other
+    for data in await asyncio.gather(*(one(tid) for tid in ids)):
+        if data is None:
             continue
         out["users"] = {**data["users"], **out["users"]}
         out["seen"] = data["seen"]
@@ -1396,7 +1521,7 @@ async def task_of(tid_task: str) -> tuple[str, dict]:
     tid = gw.task_team.get(tid_task)
     candidates = [tid] if tid else await team_ids()
     for team in candidates:
-        s = await server_state(team)
+        s = await server_state(team, reuse=True)
         for x in s["tasks"]:
             gw.task_team[x["id"]] = team
         for sid, x in s["sessions"].items():
@@ -1488,8 +1613,7 @@ async def add_comment(task: str, request: Request):
 
 @app.get("/api/tasks/{task}/doc")
 async def get_task_doc(task: str, name: str = "", id: str = ""):
-    tid, _t = await task_of(task)
-    raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
+    tid, raw = await task_of(task)
     if id:
         later = next((d for d in added_docs(tid, raw) if d["id"] == id), None)
         doc = later and await added_doc_content(tid, task, later)
@@ -1581,6 +1705,7 @@ async def share_session(request: Request):
         "id": sid, "team": tid, "name": gw.enc(tid, name, "session", sid, "name"),
         "folder": gw.enc(tid, b["folder"], "session", sid, "folder") if b.get("folder") else None,
         "notice": gw.notice(tid, "agent", None, f"{gw.me['name']} shared context {name}")})
+    remember_session(sid, linked=True, unshared=False)
     await push_presence(again=True)
     in_background(sync_session(sid))
     broadcast("update")
@@ -1668,7 +1793,7 @@ async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None
         # Claude Code reopened in the same project is the same agent to teammates: no second "works on" notice
         "notice": None if again else gw.notice(tid, "agent", task, f"{gw.me['name']}'s context {name} is linked to {shown}")})
     gw.session_team[sid] = tid
-    remember_session(sid, linked=True)
+    remember_session(sid, linked=True, unshared=False)
     if folder and gw.lite:
         remember_folder(folder, task)
     await push_presence(again=True)
@@ -1732,7 +1857,7 @@ async def prompt_gate(request: Request):
     try:
         status = await gw.get(f"/api/sessions/{sid}/context/status")
         if status.get("shared") and status.get("tasks"):
-            remember_session(sid, linked=True)
+            remember_session(sid, linked=True, unshared=False)
             return {"block": False}
     except HTTPException as e:
         if e.status_code != 404:
@@ -1808,7 +1933,8 @@ async def lite_prompt_gate(sid: str, text: str, b: dict) -> dict:
 async def context_status(sid: str):
     info = await gw.get(f"/api/sessions/{sid}/context/status")
     info["paused"] = False
-    if info.get("shared") and info.get("tasks"):
+    # only Jira pauses publishing (a done or archived ticket): lite has neither, so its sync needs no task state
+    if info.get("shared") and info.get("tasks") and not gw.lite:
         tid = info["team"]
         s = await server_state(tid)
         mine = [t for t in s["tasks"] if t["id"] in info["tasks"]]
@@ -1984,7 +2110,7 @@ async def cached_context(sid: str) -> dict:
 
 
 async def ask(tid: str, task: str, question: str, asker: str) -> str:
-    s = await team_state(tid)
+    s = await team_data(tid)
     t = next((x for x in s["tasks"] if x["id"] == task), None)
     if not t or gw.me["id"] not in t["members"]:
         fail(403, "join the task first")
@@ -1994,24 +2120,30 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
                if (gw.local_sessions.get(sid) or {}).get("project")]
     repos = fresh.Repos([Path(f) for f in dict.fromkeys(folders)], local.STATE / "clones")
 
-    async def material(sid: str) -> str:
+    async def context(sid: str) -> dict | None:
         try:
-            ctx = await cached_context(sid)
+            return await cached_context(sid)
         except HTTPException:
-            ctx = None
-        return await fresh.agent_material(s, sid, ctx, repos, share)
+            return None
 
-    raw = next((x for x in (await server_state(tid))["tasks"] if x["id"] == task), {})
+    async def nothing(value):
+        return value
+
+    raw = gw.states.get(tid, {}).get("tasks", {}).get(task) or {}  # as team_data just read it
     details = task_details(tid, raw)
-    task_docs = await all_docs(tid, raw) if raw else []
-    docs = fresh.docs_text(task_docs)
     present = [sid for sid in t["agents"] if sid in s["sessions"]]
     share = fresh.agent_share(len(present))
-    agents = list(await asyncio.gather(*(material(sid) for sid in present)))
+    # documents and contexts are read at once; then each context's code and the repository (a fetch over the
+    # network) are prepared at once, not one after the other
+    task_docs, *contexts = await asyncio.gather(all_docs(tid, raw) if raw else nothing([]),
+                                                *(context(sid) for sid in present))
+    docs = fresh.docs_text(task_docs)
     # one task, one repository: the task's own, or else the one its contexts work in
     repo = details.get("repo") or gw.team_repos.get(tid) or next(
-        (c["remote"] for c in (ask_cache.get(sid) for sid in present) if c and c.get("remote")), None)
-    repo_text = await fresh.repo_text(repos, repo) if repo else ""
+        (c["remote"] for c in contexts if c and c.get("remote")), None)
+    repo_text, *agents = await asyncio.gather(
+        fresh.repo_text(repos, repo) if repo else nothing(""),
+        *(fresh.agent_material(s, sid, ctx, repos, share) for sid, ctx in zip(present, contexts)))
     prompt = (f"{fresh.ASK_PROMPT}\n\nQUESTION (asked by {asker})\n{question}\n\n"
               f"## Task\n{fresh.task_text(t)}{repo_text}\n\n"
               + (f"## Task documents\n\n{docs}\n\n" if docs else "")
@@ -2061,22 +2193,38 @@ async def resume_asks() -> None:
 
 async def sync_session(sid: str, last_message: str | None = None) -> None:
     info = gw.local_sessions.get(sid)
-    if not info or not gw.session:
+    if not info or not info.get("transcript") or not gw.session:  # linked before any hook told where it is
         return
     user = {"id": gw.me["id"], "name": gw.me["name"]}
 
-    def work() -> None:
+    def work() -> bool:
         transcript = Path(info["transcript"])
         if last_message:
             sync.wait_for_final_message(transcript, last_message)
-        sync.run_locked(sync.Sync(user, sid, transcript, Path(info["project"])))
+        s = sync.Sync(user, sid, transcript, Path(info["project"]))
+        sync.run_locked(s)
+        return s.unshared
 
-    await asyncio.to_thread(work)
+    if await asyncio.to_thread(work):
+        remember_session(sid, unshared=True)  # a sync after reconnecting need not ask about it again
 
 
 def sync_all() -> None:
-    for sid in list(gw.local_sessions):
-        in_background(sync_session(sid))
+    """After (re)connecting: what the conversations wrote while the server could not be reached. A closed one whose
+    transcript ends where its last upload ended has nothing to send, nor one that was never linked or shared."""
+    for sid, info in list(gw.local_sessions.items()):
+        if info.get("open") or behind(sid, info):
+            in_background(sync_session(sid))
+
+
+def behind(sid: str, info: dict) -> bool:
+    state = sync.load_state(sync.STATE_DIR / f"{sid}.json")
+    if not state.get("offset"):
+        return bool(info.get("linked")) and not info.get("unshared")
+    try:
+        return Path(info.get("transcript") or "").stat().st_size != state["offset"]
+    except OSError:
+        return False
 
 
 async def link_pending(sid: str) -> None:

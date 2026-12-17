@@ -131,6 +131,48 @@ def test_a_compaction_replaces_the_stored_context(tmp_path, monkeypatch):
     assert [json.loads(r)["role"] for r in body["data"].splitlines()] == ["summary", "developer"]
 
 
+@pytest.mark.parametrize("lite", [True, False])
+def test_a_sync_asks_for_the_status_only_when_it_cannot_go_on_and_sends_nothing_empty(lite, tmp_path, monkeypatch):
+    import local
+    monkeypatch.setattr(sync, "STATE_DIR", tmp_path / "state")
+    (tmp_path / "state").mkdir()
+    monkeypatch.setattr(local, "lite", lambda: lite)
+    server = {"generation": 0, "end": 0, "format": sync.FORMAT}
+    routes, conflict = [], []
+
+    def fake_request(method, route, body=None):
+        routes.append(route.rsplit("/", 1)[-1])
+        if route.endswith("/status"):
+            return 200, {"shared": True, "tasks": ["t"], **server}
+        if conflict or body["generation"] != server["generation"] and body["offset"] or (
+                body["generation"] == server["generation"] and body["offset"] != server["end"]):
+            conflict.clear()
+            return 409, {"detail": "conflict"}
+        server.update(generation=body["generation"], end=body["end"])
+        return 200, {}
+
+    monkeypatch.setattr(sync, "request", fake_request)
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_bytes(lines(user("A"), agent("B")))
+    s = sync.Sync({"id": "u", "name": "U"}, "s", transcript, tmp_path)
+
+    def run() -> list[str]:
+        routes.clear()
+        sync.run_locked(s)
+        return list(routes)
+
+    assert run() == ["status", "context"]
+    transcript.write_bytes(transcript.read_bytes() + lines(user("C")))
+    assert run() == (["context"] if lite else ["status", "context"])
+    assert run() == ([] if lite else ["status"])  # nothing new: no empty chunk
+    assert server["end"] == transcript.stat().st_size
+    # the server has something else (e.g. sharing stopped and started again): the status says where to go on
+    transcript.write_bytes(transcript.read_bytes() + lines(agent("D")))
+    conflict.append(True)
+    assert run() == (["context", "status", "context"] if lite else ["status", "context", "status", "context"])
+    assert server["end"] == transcript.stat().st_size
+
+
 # pushed code
 
 def test_only_pushed_code_is_shared(origin, tmp_path, monkeypatch):

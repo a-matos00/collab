@@ -152,6 +152,13 @@ def user_name(state: dict, uid: str) -> str:
 
 
 def states() -> tuple[dict, list[dict]]:
+    if local.lite():  # one state holds all of the developer's tasks, read by the gateway at once
+        try:
+            state = local.call("GET", "/api/state")
+        except local.GatewayError as e:
+            raise ToolError(f"not signed in to collab; run {local.CLI} login in a terminal" if e.status == 401
+                            else str(e))
+        return state["me"], [state]
     status = api("GET", "/local/status")
     if not status["signedIn"]:
         raise ToolError(f"not signed in to collab; run {local.CLI} login in a terminal")
@@ -214,7 +221,7 @@ def call_tool(name: str, a: dict):
         for s in all_states:
             sessions = s["sessions"]
             out += [{
-                "task_id": t["id"], "team": s["team"]["name"], "name": t["name"], "jira": t.get("jira"),
+                "task_id": t["id"], "team": (s["team"] or {}).get("name"), "name": t["name"], "jira": t.get("jira"),
                 "description": t["description"], "members": [user_name(s, u) for u in t["members"]],
                 "agents": [{"agent_id": a_id, "name": sessions[a_id]["name"], "owner": user_name(s, sessions[a_id]["owner"]),
                             "live": sessions[a_id]["live"],

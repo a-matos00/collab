@@ -134,7 +134,7 @@ async def add_doc(tid: str, b: DocIn, c: Caller = Depends(caller)):
 
 @router.get("/api/tasks/{tid}/docs/{did}")
 async def get_doc(tid: str, did: str, c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         await member_task(conn, tid, c)
         d = await db.one(conn, sa.select(D.id, D.by, D.content).where(D.task_id == tid, D.id == did))
     if not d:

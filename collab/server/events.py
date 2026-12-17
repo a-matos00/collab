@@ -32,7 +32,7 @@ async def user_team_ids(conn: AsyncConnection, user: str) -> list[str]:
 async def notify(*tids: str, event: str = "update") -> None:
     if not clients or not tids:
         return
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         members = {tid: set(await team_member_ids(conn, tid)) for tid in dict.fromkeys(tids)}
     for tid, users in members.items():
         for q, (user, _device) in list(clients.items()):

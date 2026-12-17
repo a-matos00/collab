@@ -1,3 +1,4 @@
+import asyncio
 import base64
 from pathlib import Path
 import os
@@ -197,6 +198,229 @@ def test_lite_server_refuses_full_mode_requests(lite_world):
             assert r.status_code == 400
             r = await s.post(f"/api/teams/{task['team']}/jira", headers=headers, json={"config": None})
             assert r.status_code == 404
+
+    run(scenario())
+
+
+def test_a_checked_task_is_read_again_only_after_the_server_announces_a_change(lite_world, monkeypatch):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        tid = task["team"]
+        await ben.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        reads = []
+        for x in (ana, ben):
+            real = x.gw.get
+
+            async def counted(route, real=real, **kwargs):
+                reads.append(route)
+                return await real(route, **kwargs)
+            monkeypatch.setattr(x.gw, "get", counted)
+
+        async def team_reads(x: Laptop) -> int:
+            reads.clear()
+            await x.gw.team(tid)
+            return reads.count("/api/teams")
+
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 1  # the event stream is not connected
+        listen(ana)
+        ana.mod.server_event("message", "update:")  # as the stream starts
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 0
+
+        # a stream that went silent (no keepalive) may have died without closing: nothing it would announce is trusted
+        ana.gw.heard -= ana.mod.STREAM_SILENCE_SECONDS + 1
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 1
+        ana.gw.heard = time.monotonic()  # heard again on the same connection: nothing announced was lost on the way
+        assert await team_reads(ana) == 0
+        ana.mod.server_event("context", "some-conversation")  # a conversation's new context changes no team
+        assert await team_reads(ana) == 0
+        ana.mod.server_event("message", "update:someothertask")
+        assert await team_reads(ana) == 0
+        ana.mod.server_event("message", f"update:{tid}")
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 0
+
+        # a change this gateway makes itself is read back at once, without waiting for its event
+        made = await ana.call("POST", "/local/invites", {"task": task["id"]})
+        assert await team_reads(ana) == 1
+        assert any(i["link"] == made["link"] for i in (await ana.call("GET", "/local/team", params={"task": task["id"]}))["invites"])
+
+        # a view read before a change is not taken as current, even when it arrives after it
+        read_at = ana.gw.changes
+        ana.gw.changed(tid)
+        await ana.gw.team(tid, ana.gw.teams[tid]["view"], read_at)
+        assert tid not in ana.gw.current
+
+        # removed: the server tells Ben's device, whose next use of the task reads it again and is refused
+        listen(ben)
+        ben.mod.server_event("message", "update:")
+        await ben.gw.team(tid)
+        assert tid in ben.gw.current
+        await ana.call("POST", "/local/remove", {"task": task["id"], "user": ben.gw.me["id"]})
+        assert await team_reads(ana) == 1 and ana.gw.teams[tid]["view"]["keyVersion"] == 2
+        ben.mod.server_event("message", "update:")
+        with pytest.raises(HTTPException):
+            await ben.gw.team(tid)
+
+        ana.gw.connected.clear()
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 1
+
+        # signing in again, as another account or device, reuses no view checked before
+        listen(ana)
+        ana.mod.server_event("message", "update:")
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 0
+        await ana.call("POST", "/local/register", {"name": "Ana"})
+        assert await team_reads(ana) == 1
+
+    run(scenario())
+
+
+def listen(x: Laptop) -> None:
+    """As if the gateway's event stream had just connected and been heard from."""
+    x.gw.heard = time.monotonic()
+    x.gw.connected.set()
+
+
+def test_leaving_tells_the_members_other_devices_and_the_stream_sends_keepalives(lite_world, monkeypatch):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        tid = task["team"]
+        await ben.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        # a queue standing for each one's event stream (a second device of Ben's would be told the same way)
+        queues = {}
+        for x in (ana, ben):
+            q = queues[x.name] = asyncio.Queue()
+            server.events.clients[q] = (x.gw.me["id"], x.gw.device.id)
+        await ben.call("POST", "/local/leave", {"task": task["id"]})
+        told = {name: [q.get_nowait() for _ in range(q.qsize())] for name, q in queues.items()}
+        assert "update:" in told["ben"] and f"update:{tid}" in told["ana"]
+        for q in queues.values():
+            server.events.clients.pop(q)
+
+        monkeypatch.setattr(server, "KEEPALIVE_SECONDS", 0.01)
+        response = await server.event_stream(server.auth.Caller({"id": ana.gw.me["id"]}, {"id": ana.gw.device.id}))
+        stream = response.body_iterator
+        assert await anext(stream) == "data: update:\n\n"
+        assert await anext(stream) == ": keepalive\n\n"
+        await stream.aclose()
+
+    run(scenario())
+
+
+def test_a_tasks_state_is_read_again_only_after_a_change_and_its_details_only_once(lite_world, monkeypatch):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow", "docs": [{"name": "spec.md", "text": "s" * 5000}]})
+        tid = task["team"]
+        await ben.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        stream = asyncio.Queue()  # Ben's event stream
+        server.events.clients[stream] = (ben.gw.me["id"], ben.gw.device.id)
+        reads, answers = [], []
+        real = ben.gw.get
+
+        async def counted(route, **kwargs):
+            reads.append(route)
+            answer = await real(route, **kwargs)
+            answers.append(answer)
+            return answer
+        monkeypatch.setattr(ben.gw, "get", counted)
+
+        def deliver():
+            while not stream.empty():
+                event = stream.get_nowait()
+                if event.startswith("context:"):
+                    ben.mod.server_event("context", event.removeprefix("context:"))
+                else:
+                    ben.mod.server_event("message", event)
+
+        async def state_reads() -> tuple[int, dict]:
+            deliver()
+            reads.clear()
+            state = await ben.call("GET", "/api/state")
+            return len([r for r in reads if r.startswith("/api/teams")]), next(t for t in state["tasks"] if t["id"] == task["id"])
+
+        assert (await state_reads())[0] >= 2 and (await state_reads())[0] >= 2  # the event stream is not connected
+        listen(ben)
+        ben.mod.server_event("message", "update:")
+        assert (await state_reads())[0] == 2  # the list of tasks and the task's state
+        await state_reads()  # reporting the open conversations (presence) on the first read is announced too
+        assert (await state_reads())[0] == 0
+
+        await ana.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "refunds go through the ledger"})
+        n, t = await state_reads()
+        assert n == 1 and t["chat"]["entries"][-1]["text"] == "refunds go through the ledger"
+        # the task's details (with its document) came once; later reads leave them out, and the task keeps them
+        assert "details" not in next(x for x in answers[-1]["tasks"] if x["id"] == task["id"])
+        assert [d["name"] for d in t["docs"]] == ["spec.md"] and t["name"] == "Refund flow"
+        assert (await state_reads())[0] == 0
+
+        # a teammate's conversation context changes the state that shows it
+        await ana.call("POST", "/api/sessions/link", {"id": "s-ana", "task": task["id"]})
+        assert (await state_reads())[0] == 1
+        await ana.call("POST", "/api/sessions/s-ana/context", {"generation": 1, "offset": 0, "end": 10, "format": 4,
+                                                               "data": "{}"})
+        assert (await state_reads())[0] == 1 and (await state_reads())[0] == 0
+
+        # what this gateway writes itself is read back without waiting for its event
+        await ben.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "agreed"})
+        reads.clear()
+        assert (await ben.call("GET", "/api/state")) and len([r for r in reads if r.startswith("/api/teams")]) == 1
+
+        ben.gw.heard -= ben.mod.STREAM_SILENCE_SECONDS + 1  # a silent stream: nothing is taken as current
+        assert (await state_reads())[0] >= 2
+        server.events.clients.pop(stream)
+
+    run(scenario())
+
+
+def test_after_reconnecting_only_conversations_with_something_to_send_are_synced(lite_world, monkeypatch):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        monkeypatch.setattr(ana.mod.sync, "STATE_DIR", lite_world / "sync")
+        (lite_world / "sync").mkdir()
+        for sid, size, offset, info in (
+                ("open", 10, 10, {"open": True}),
+                ("grew", 20, 10, {}),
+                ("done", 10, 10, {}),
+                ("linked-never-sent", 10, None, {"linked": True}),
+                ("unshared", 10, None, {"linked": True, "unshared": True}),
+                ("private", 10, None, {})):
+            transcript = lite_world / f"{sid}.jsonl"
+            transcript.write_bytes(b"x" * size)
+            ana.gw.local_sessions[sid] = {"transcript": str(transcript), **info}
+            if offset is not None:
+                (lite_world / "sync" / f"{sid}.json").write_text(json.dumps({"offset": offset}))
+        synced = []
+
+        async def fake_sync(sid, last_message=None):
+            synced.append(sid)
+        monkeypatch.setattr(ana.mod, "sync_session", fake_sync)
+        ana.mod.sync_all()
+        await asyncio.sleep(0)
+        assert sorted(synced) == ["grew", "linked-never-sent", "open"]
+
+    run(scenario())
+
+
+def test_an_unreachable_keychain_is_a_503_that_says_what_to_do(lite_world, monkeypatch):
+    async def scenario():
+        import keyring
+        ana = await laptop("Ana", lite_world)
+        await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+
+        def gone(*_args):  # what jeepney raises when the D-Bus session's socket is gone
+            raise FileNotFoundError(2, "No such file or directory")
+
+        backend = keyring.get_keyring()
+        for method in ("get_password", "set_password", "delete_password"):
+            monkeypatch.setattr(backend, method, gone)
+        ana.gw.teams.clear()  # the next read checks the task again, with its keys from the keychain
+        for method, route, body in (("GET", "/api/state", None), ("POST", "/local/name", {"name": "Ana B"})):
+            r = await ana.call(method, route, body, expect=503)
+            assert r["detail"] == f"the OS keychain is not reachable: unlock it, then run {local.CLI} status"
 
     run(scenario())
 

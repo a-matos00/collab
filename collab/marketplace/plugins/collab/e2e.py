@@ -193,6 +193,11 @@ def require_os_keychain() -> None:
             "(GNOME Keyring or KWallet).")
 
 
+# a keychain that was locked, or whose D-Bus session went away, after the gateway started: keyring raises its own
+# errors, and its backends their transport's (jeepney: FileNotFoundError, ConnectionError, ...)
+UNREACHABLE = (keyring.errors.KeyringError, OSError, EOFError)
+
+
 class Keychain:
     def __init__(self, service: str):
         self.service = service
@@ -200,14 +205,14 @@ class Keychain:
     def get(self, name: str):
         try:
             value = keyring.get_password(self.service, name)
-        except keyring.errors.KeyringError as e:
+        except UNREACHABLE as e:
             raise KeychainUnavailable(f"the OS keychain cannot be read: {e}") from e
         return json.loads(value) if value else None
 
     def set(self, name: str, value) -> None:
         try:
             keyring.set_password(self.service, name, json.dumps(value))
-        except keyring.errors.KeyringError as e:
+        except UNREACHABLE as e:
             raise KeychainUnavailable(f"the OS keychain cannot be written: {e}") from e
 
     def delete(self, name: str) -> None:
@@ -215,5 +220,5 @@ class Keychain:
             keyring.delete_password(self.service, name)
         except keyring.errors.PasswordDeleteError:
             pass
-        except keyring.errors.KeyringError as e:
+        except UNREACHABLE as e:
             raise KeychainUnavailable(f"the OS keychain cannot be written: {e}") from e

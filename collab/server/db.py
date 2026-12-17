@@ -61,6 +61,7 @@ team_members = sa.Table(
     sa.Column("admin", sa.Boolean, nullable=False, server_default=sa.false()),
     sa.Column("joined_at", TIME, nullable=False),
     sa.Column("profile", sa.Text),
+    sa.Index("ix_team_members_user_id", "user_id"),
 )
 
 team_devices = sa.Table(
@@ -161,6 +162,7 @@ task_agents = sa.Table(
     sa.Column("session_id", ID, primary_key=True),
     sa.Column("proof", sa.Text, nullable=False),
     sa.Column("added_at", TIME, nullable=False),
+    sa.Index("ix_task_agents_session_id", "session_id"),
 )
 
 chat_entries = sa.Table(
@@ -241,7 +243,7 @@ def connect(url: str) -> AsyncEngine:
 
     @event.listens_for(engine.sync_engine, "begin")
     def on_begin(connection):
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        connection.exec_driver_sql("BEGIN" if connection.get_execution_options().get("read_only") else "BEGIN IMMEDIATE")
     return engine
 
 
@@ -249,6 +251,16 @@ def connect(url: str) -> AsyncEngine:
 async def transaction():
     async with engine.begin() as conn:
         yield conn
+
+
+@contextlib.asynccontextmanager
+async def read():
+    """A transaction that only reads: it sees one consistent snapshot without taking SQLite's write lock, so readers
+    neither wait for writers nor for each other."""
+    async with engine.connect() as conn:
+        await conn.execution_options(read_only=True)
+        async with conn.begin():
+            yield conn
 
 
 def describe() -> str:
