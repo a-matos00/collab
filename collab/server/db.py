@@ -61,6 +61,7 @@ team_members = sa.Table(
     sa.Column("admin", sa.Boolean, nullable=False, server_default=sa.false()),
     sa.Column("joined_at", TIME, nullable=False),
     sa.Column("profile", sa.Text),
+    sa.Index("ix_team_members_user_id", "user_id"),
 )
 
 team_devices = sa.Table(
@@ -161,6 +162,7 @@ task_agents = sa.Table(
     sa.Column("session_id", ID, primary_key=True),
     sa.Column("proof", sa.Text, nullable=False),
     sa.Column("added_at", TIME, nullable=False),
+    sa.Index("ix_task_agents_session_id", "session_id"),
 )
 
 chat_entries = sa.Table(
