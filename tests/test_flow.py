@@ -138,7 +138,9 @@ def world(tmp_path, monkeypatch):
     server.events.clients.clear()
     server.events.presence.clear()
     server.auth.recent.clear()
-    return tmp_path
+    yield tmp_path
+    # the database's connections close now, while a loop can run them, not later when the collector finds them
+    asyncio.run(server.db.engine.dispose())
 
 
 def server_client() -> httpx.AsyncClient:
