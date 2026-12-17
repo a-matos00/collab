@@ -517,16 +517,22 @@ async def delete_account(c: Caller = Depends(caller)):
 
 
 @router.get("/api/teams/{tid}/state")
-async def team_state(tid: str, since: int = 0, c: Caller = Depends(caller)):
+async def team_state(tid: str, since: int = 0, known: str = "", c: Caller = Depends(caller)):
+    """known: tasks whose details the gateway kept from an earlier read; details never change, so with since they are
+    left out of those tasks (a task made with documents carries them in its details)."""
     n = db.notifications.c
     async with db.read() as conn:
         team = await team_access(conn, tid, c)
         since = since if 0 < since <= team["rev"] else 0
+        tasks = await team_tasks(conn, tid, since)
+        if since and known:
+            kept = set(known.split(","))
+            tasks = [{k: v for k, v in t.items() if k != "details"} if t["id"] in kept else t for t in tasks]
         notes = await db.all_(conn, sa.select(db.notifications).where(n.user_id == c.id, n.team_id == tid,
                                                                       n.rev > since).order_by(n.seq.desc()))
         seen = list((await conn.execute(sa.select(db.seen.c.item).where(db.seen.c.user_id == c.id))).scalars())
         return {"team": await team_view(conn, team), "me": public_user(c.user), "seen": seen, "rev": team["rev"],
-                "since": since, "tasks": await team_tasks(conn, tid, since),
+                "since": since, "tasks": tasks,
                 "sessions": await team_sessions(conn, tid),
                 "notifications": [notification_view(x) for x in notes],
                 "jira": team["jira"]}
