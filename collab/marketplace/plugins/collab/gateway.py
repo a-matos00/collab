@@ -2670,7 +2670,15 @@ def main() -> None:
         sys.exit(f"collab gateway: {e}")
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", local.GATEWAY_PORT if local.PROFILE == "default" else 0))
+    if local.PROFILE == "default":
+        sock.bind(("127.0.0.1", local.GATEWAY_PORT))
+    else:
+        # the port of this profile's last gateway when it is free: open UI tabs then reconnect by themselves and
+        # their task links keep working, as with the default profile's fixed port
+        try:
+            sock.bind(("127.0.0.1", int(local.read_json(local.GATEWAY_FILE).get("port") or 0)))
+        except (OSError, ValueError, TypeError, OverflowError):
+            sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     try:
         gw = Gateway(server, port)
