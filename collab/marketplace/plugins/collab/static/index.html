@@ -804,7 +804,8 @@ function showError(msg) {
   // inside an open dialog or the sign-in card the error shows in place; elsewhere as a toast
   const inline = [...document.querySelectorAll('dialog[open] [data-error]')].at(-1) || $('gateError');
   if (inline) inline.textContent = msg;
-  else toast(esc(msg), { kind: 'error', ms: 6000 });
+  // the same error from requests at once (the server is unreachable) shows once
+  else if (![...$('toasts').children].some((x) => x.matches('.error:not(.out)') && x.textContent === msg)) toast(esc(msg), { kind: 'error', ms: 6000 });
 }
 
 // ---------- keyed DOM patching: only changed blocks are replaced, new ones animate in ----------
@@ -1234,7 +1235,7 @@ async function deliver(taskId, p) {
   render();
   const out = await post(`/api/tasks/${taskId}/chat`, { text: p.text, ask: p.ask });
   if (out?.id) { p.id = out.id; quiet.add(out.id); quiet.add(`think:${out.id}`); }
-  else p.failed = true;
+  else { p.failed = true; render(); }  // shown at once: the refresh after it fails too when the server is unreachable
   await refresh();
 }
 function send(as) {
