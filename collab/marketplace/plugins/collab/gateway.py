@@ -2110,24 +2110,30 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
                if (gw.local_sessions.get(sid) or {}).get("project")]
     repos = fresh.Repos([Path(f) for f in dict.fromkeys(folders)], local.STATE / "clones")
 
-    async def material(sid: str) -> str:
+    async def context(sid: str) -> dict | None:
         try:
-            ctx = await cached_context(sid)
+            return await cached_context(sid)
         except HTTPException:
-            ctx = None
-        return await fresh.agent_material(s, sid, ctx, repos, share)
+            return None
+
+    async def nothing(value):
+        return value
 
     raw = gw.states.get(tid, {}).get("tasks", {}).get(task) or {}  # as team_data just read it
     details = task_details(tid, raw)
-    task_docs = await all_docs(tid, raw) if raw else []
-    docs = fresh.docs_text(task_docs)
     present = [sid for sid in t["agents"] if sid in s["sessions"]]
     share = fresh.agent_share(len(present))
-    agents = list(await asyncio.gather(*(material(sid) for sid in present)))
+    # documents and contexts are read at once; then each context's code and the repository (a fetch over the
+    # network) are prepared at once, not one after the other
+    task_docs, *contexts = await asyncio.gather(all_docs(tid, raw) if raw else nothing([]),
+                                                *(context(sid) for sid in present))
+    docs = fresh.docs_text(task_docs)
     # one task, one repository: the task's own, or else the one its contexts work in
     repo = details.get("repo") or gw.team_repos.get(tid) or next(
-        (c["remote"] for c in (ask_cache.get(sid) for sid in present) if c and c.get("remote")), None)
-    repo_text = await fresh.repo_text(repos, repo) if repo else ""
+        (c["remote"] for c in contexts if c and c.get("remote")), None)
+    repo_text, *agents = await asyncio.gather(
+        fresh.repo_text(repos, repo) if repo else nothing(""),
+        *(fresh.agent_material(s, sid, ctx, repos, share) for sid, ctx in zip(present, contexts)))
     prompt = (f"{fresh.ASK_PROMPT}\n\nQUESTION (asked by {asker})\n{question}\n\n"
               f"## Task\n{fresh.task_text(t)}{repo_text}\n\n"
               + (f"## Task documents\n\n{docs}\n\n" if docs else "")
