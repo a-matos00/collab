@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1080, height=1920" />
+<title>collab lite: One line. Your team's AI is connected.</title>
+<script src="assets/js/gsap.min.js"></script>
+<style>
+  @font-face { font-family: "Plex Sans"; font-weight: 400; src: url("assets/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Plex Sans"; font-weight: 500; src: url("assets/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Plex Sans"; font-weight: 600; src: url("assets/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Plex Mono"; font-weight: 400; src: url("assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Plex Mono"; font-weight: 500; src: url("assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2"); }
+  :root {
+    --sunken: #07080d; --bg: #0b0d14; --panel: #11141c; --raised: #1a1e28;
+    --line: rgba(238,240,245,.10); --line2: rgba(238,240,245,.16);
+    --fg: #eef0f5; --muted: #a3a9b8; --faint: #7a8296; --accent: #4fb3a9; --ok: #4cc38a;
+    --me: #8fa8d8; --them: #8fbf9f; --my-ai: #d9a866; --their-ai: #d98a80;
+    --sans: "Plex Sans", system-ui, sans-serif; --mono: "Plex Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--bg); }
+  body { color: var(--fg); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+  #root { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--bg); }
+  .layer { position: absolute; inset: 0; }
+  #grid { position: absolute; inset: -80px; background-image: radial-gradient(rgba(238,240,245,.11) 1.6px, transparent 1.8px); background-size: 48px 48px; }
+
+  .tag { position: absolute; left: 72px; top: 236px; font: 500 26px/34px var(--mono); color: var(--muted); }
+  .tag .d { color: var(--accent); margin-right: 10px; }
+  .head { position: absolute; left: 72px; top: 300px; width: 888px; font-weight: 500; font-size: 84px; line-height: 1.04; letter-spacing: -0.03em; }
+  #h1 { font-size: 168px; letter-spacing: -0.045em; line-height: 1; }
+  #h1s { top: 486px; font-size: 64px; color: var(--fg); }
+  .w { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: .1em; margin-bottom: -.1em; }
+  .wi { display: inline-block; }
+  .mk { font-family: var(--mono); font-weight: 500; letter-spacing: -0.04em; }
+  .mk .d { color: var(--accent); }
+
+  /* the timer, top right of the safe zone */
+  #timer { position: absolute; right: 120px; top: 222px; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 22px;
+           border-radius: 30px; background: var(--raised); border: 2px solid var(--line2); font: 500 34px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  #timer i { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
+
+  /* the landing page, as collab/server/landing.py draws it */
+  #page { position: absolute; left: 72px; top: 690px; width: 888px; height: 720px; border: 2px solid var(--line2); border-radius: 22px; overflow: hidden; background: var(--bg); }
+  .url { display: flex; align-items: center; height: 64px; padding: 0 24px; background: var(--sunken); border-bottom: 2px solid var(--line); font: 400 26px var(--mono); color: var(--muted); }
+  .url span { padding: 6px 18px; border-radius: 10px; background: var(--raised); }
+  .nav { display: flex; align-items: center; justify-content: space-between; height: 76px; padding: 0 32px; }
+  .nav b { font-weight: 500; font-size: 28px; } .nav b .p { font-family: var(--mono); color: var(--accent); margin-right: 8px; }
+  .nav a { font-size: 26px; color: var(--muted); }
+  .hero { padding: 28px 40px 0; text-align: center; }
+  .hero h2 { margin: 0 auto 40px; max-width: 15ch; font-size: 54px; line-height: 1.06; font-weight: 500; letter-spacing: -0.03em; }
+  .lbox { text-align: left; background: var(--sunken); border: 2px solid var(--line); border-radius: 18px; overflow: hidden; }
+  .lbox .bar { height: 50px; display: flex; align-items: center; padding: 0 20px; border-bottom: 2px solid var(--line); font: 400 24px var(--mono); color: var(--faint); }
+  .lbox .ln { display: flex; align-items: center; gap: 18px; padding: 20px 18px 20px 24px; }
+  .lbox code { flex: 1; font: 400 28px/40px var(--mono); color: var(--fg); }
+  .lbox code .p { color: var(--accent); margin-right: 14px; }
+  .copy { position: relative; flex: none; width: 132px; height: 60px; border-radius: 12px; background: var(--fg); color: var(--bg); font-weight: 500; font-size: 26px; }
+  .copy span { position: absolute; inset: 0; display: grid; place-items: center; }
+  .hint { margin-top: 22px; font-size: 26px; line-height: 34px; color: var(--muted); }
+  #cursor { position: absolute; left: 0; top: 0; width: 44px; height: 54px; }
+
+  /* terminals */
+  .term { position: absolute; left: 72px; top: 590px; width: 888px; background: var(--sunken); border: 2px solid var(--line2); border-radius: 22px; overflow: hidden; }
+  #tA { height: 880px; } #tB { height: 700px; }
+  .term .bar { display: flex; align-items: center; height: 62px; padding: 0 24px; border-bottom: 2px solid var(--line); font: 400 24px var(--mono); color: var(--faint); }
+  .ff { margin-left: auto; padding: 4px 14px; border-radius: 8px; background: var(--raised); color: var(--muted); }
+  .tbw { position: absolute; left: 0; right: 0; top: 62px; bottom: 0; overflow: hidden; }
+  .tb { padding: 24px 26px; font: 400 30px/42px var(--mono); color: var(--fg); }
+  .tb > div { white-space: pre-wrap; min-height: 42px; }
+  .tb .gap { min-height: 14px; }
+  .b { font-weight: 500; } .f { color: var(--muted); } .p { color: var(--accent); }
+  .ck { display: inline-block; width: 12px; height: 22px; margin: 0 14px 0 4px; border-right: 3px solid var(--ok); border-bottom: 3px solid var(--ok); transform: rotate(45deg) translate(-2px, -4px); }
+  .sel { position: relative; }
+  .sel i { position: absolute; left: -4px; right: -4px; top: 0; bottom: 0; border-radius: 4px; background: rgba(79,179,169,.32); transform-origin: left center; }
+  #copied { display: inline-block; margin-left: 16px; padding: 0 14px; border-radius: 8px; background: var(--accent); color: var(--sunken); font: 500 26px/38px var(--sans); vertical-align: 2px; }
+  .caret { display: inline-block; width: 14px; height: 30px; background: var(--fg); vertical-align: -6px; }
+
+  /* the app, as static/index.html draws a task */
+  #app { position: absolute; left: 72px; top: 600px; width: 888px; height: 820px; background: var(--bg); border: 2px solid var(--line2); border-radius: 22px; overflow: hidden; }
+  .a-top { display: flex; align-items: center; gap: 16px; height: 72px; padding: 0 28px; background: var(--sunken); border-bottom: 2px solid var(--line); }
+  .a-top b { font-weight: 500; font-size: 30px; }
+  .a-top .me { margin-left: auto; font: 400 26px var(--mono); color: var(--muted); }
+  .a-head { display: flex; align-items: center; height: 92px; padding: 0 28px; border-bottom: 2px solid var(--line); }
+  .a-head b { font-weight: 500; font-size: 38px; }
+  .btn { display: inline-flex; align-items: center; height: 52px; padding: 0 20px; border-radius: 12px; background: var(--raised); border: 2px solid var(--line); font-size: 26px; margin-left: auto; }
+  .a-meta { padding: 22px 28px; border-bottom: 2px solid var(--line); font-size: 28px; line-height: 40px; color: var(--muted); }
+  .a-meta u { text-decoration: none; color: var(--fg); }
+  .a-tabs { padding: 16px; border-bottom: 2px solid var(--line); }
+  .a-tabs span { display: block; height: 56px; line-height: 56px; text-align: center; border-radius: 12px; background: var(--raised); font-size: 28px; }
+  .ctx { display: flex; align-items: center; gap: 20px; padding: 24px 32px; border-bottom: 2px solid var(--line); }
+  .ctx i { width: 16px; height: 16px; border-radius: 50%; background: var(--ok); flex: none; }
+  .ctx b { display: block; font-weight: 400; font-size: 34px; line-height: 42px; }
+  .ctx span { display: block; font-size: 28px; line-height: 36px; color: var(--muted); }
+  .ctx em { margin-left: auto; font-style: normal; font: 400 26px var(--mono); color: var(--ok); }
+  .c-my-ai { color: var(--my-ai); } .c-their-ai { color: var(--their-ai); }
+
+  #app { display: flex; flex-direction: column; }
+  .a-bar { margin-top: auto; display: flex; gap: 14px; align-items: flex-end; padding: 20px 28px 24px; border-top: 2px solid var(--line); }
+  .a-in { flex: 1; height: 120px; padding: 14px 18px; border: 2px solid var(--line2); border-radius: 14px; background: var(--sunken); font-size: 28px; line-height: 36px; color: var(--muted); }
+  .a-btns { display: grid; gap: 12px; }
+  .btn2 { display: inline-flex; align-items: center; justify-content: space-between; gap: 18px; height: 52px; padding: 0 20px; border-radius: 12px; background: var(--raised); border: 2px solid var(--line); font-size: 26px; white-space: nowrap; }
+  .btn2.primary { background: var(--fg); border-color: var(--fg); color: var(--sunken); font-weight: 500; }
+  .kbd { font: 400 18px/22px var(--mono); padding: 0 6px; border: 1.5px solid currentColor; border-radius: 5px; opacity: .7; }
+  #end { position: absolute; left: 72px; width: 888px; top: 700px; text-align: center; }
+  .word { font-family: var(--mono); font-weight: 500; font-size: 150px; line-height: 1; letter-spacing: -0.05em; }
+  .word .d { color: var(--accent); }
+  .cta1 { margin-top: 56px; font-weight: 500; font-size: 60px; line-height: 1.1; letter-spacing: -0.025em; }
+  .cta2 { display: inline-block; margin-top: 44px; padding: 18px 34px; border-radius: 16px; background: var(--fg); color: var(--sunken); font-weight: 500; font-size: 40px; line-height: 48px; }
+  .foot { margin-top: 60px; font: 400 26px/36px var(--mono); color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="24.5" data-width="1080" data-height="1920">
+  <div id="bgLayer" class="layer clip" data-start="0" data-duration="24.5" data-track-index="0"><div id="grid"></div></div>
+
+  <!-- 1-2: the landing page and its one line -->
+  <section id="sPage" class="layer clip" data-start="0" data-duration="5.4" data-track-index="1">
+    <div id="page">
+      <div class="url"><span>https://203.0.113.5</span></div>
+      <div class="nav"><b><span class="p">$</span>collab</b><a>How it works</a></div>
+      <div class="hero">
+        <h2>Access your team's context. Collaborate seamlessly.</h2>
+        <div class="lbox"><div class="bar">your project folder</div>
+          <div class="ln"><code><span class="p">$</span>curl -fsSL https://203.0.113.5/install.sh | sh</code>
+            <span class="copy" id="copyBtn"><span id="copy0">Copy</span><span id="copy1">Copied</span></span></div></div>
+        <p class="hint">Mac or Linux. Paste it in a terminal in your project folder</p>
+      </div>
+    </div>
+    <svg id="cursor" viewBox="0 0 22 27"><path d="M2 2v20l5.2-4.6 3.4 7.6 3.3-1.5-3.4-7.4H18z" fill="#eef0f5" stroke="#07080d" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  </section>
+
+  <!-- 3-5: Ana's terminal -->
+  <section id="sTA" class="layer clip" data-start="4.6" data-duration="10.4" data-track-index="2">
+    <div class="term" id="tA">
+      <div class="bar" data-layout-ignore>Ana's laptop · ~/shop<span class="ff" id="ff">installs sped up</span></div>
+      <div class="tbw"><div class="tb" id="tbA">
+        <div id="a0"><span class="p">$ </span><span id="cmdA">curl -fsSL https://203.0.113.5/install.sh | sh</span><i class="caret" id="crA"></i></div>
+        <div id="a1" class="f">Installing uv (installs collab)...</div>
+        <div id="a2" class="f">Installing Claude Code...</div>
+        <div id="a3" class="f">Installing collab...</div>
+        <div id="a4"><span class="b">Setting up collab</span><span class="f">  · each question is asked once</span></div>
+        <div class="gap"></div>
+        <div id="a5" class="b">1  Server</div>
+        <div id="a6">   <i class="ck"></i>Server https://203.0.113.5  <span class="f">lite mode</span></div>
+        <div id="a7"><span class="b">2  Sign in</span>  <span class="f">with the name your teammates see</span></div>
+        <div id="a8">   Your name, as teammates see it <span class="f">[Ana] ›</span></div>
+        <div id="a9">   <i class="ck"></i>Signed in to collab as Ana</div>
+        <div id="a10"><span class="b">3  Task</span>  <span class="f">what are you working on?</span></div>
+        <div id="a11">   Name a task (e.g. Refund flow), or paste an invite link <span class="f">›</span> <span id="tyTask"></span></div>
+        <div id="a12">   <i class="ck"></i>Created task Refund flow</div>
+        <div class="gap"></div>
+        <div id="a13">   Send this to a teammate <span class="f">(one person, within 24 hours)</span>:</div>
+        <div id="a14">   <span class="b sel">https://203.0.113.5/k7qx2mpa9wrt4hcz<i id="selA"></i></span><span id="copied">Copied</span></div>
+        <div class="gap"></div>
+        <div id="a15" class="f">Starting Claude Code…</div>
+      </div></div>
+    </div>
+  </section>
+
+  <!-- 6: Ben's terminal -->
+  <section id="sTB" class="layer clip" data-start="14.2" data-duration="4.35" data-track-index="3">
+    <div class="term" id="tB">
+      <div class="bar" data-layout-ignore>Ben's laptop · ~/shop</div>
+      <div class="tbw"><div class="tb" id="tbB">
+        <div id="b0"><span class="p">$ </span><span id="cmdB">curl -fsSL https://203.0.113.5/k7qx2mpa9wrt4hcz | sh</span></div>
+        <div id="b1"><span class="b">Setting up collab</span><span class="f">  · each question is asked once</span></div>
+        <div class="gap"></div>
+        <div id="b2" class="b">1  Server</div>
+        <div id="b3">   <i class="ck"></i>Server https://203.0.113.5  <span class="f">lite mode</span></div>
+        <div id="b4"><span class="b">2  Sign in</span>  <span class="f">with the name your teammates see</span></div>
+        <div id="b5">   <i class="ck"></i>Signed in to collab as Ben</div>
+        <div id="b6" class="b">3  Task</div>
+        <div id="b7">   <i class="ck"></i>Joined task Refund flow</div>
+        <div class="gap"></div>
+        <div id="b8" class="f">Starting Claude Code…</div>
+      </div></div>
+    </div>
+  </section>
+
+  <!-- 7: both live in the task -->
+  <section id="sApp" class="layer clip" data-start="18.05" data-duration="3.7" data-track-index="4">
+    <div id="app">
+      <div class="a-top"><b>collab</b><span class="me">Ana</span></div>
+      <div class="a-head"><b>Refund flow</b><span class="btn">Members</span></div>
+      <div class="a-meta">Created by Ana · Today · Members <u>Ana, Ben</u></div>
+      <div class="a-tabs"><span>Contexts</span></div>
+      <div class="ctx" id="cx1"><i></i><div><b class="c-my-ai">Partial refunds</b><span>Ana</span></div><em>live</em></div>
+      <div class="ctx" id="cx2"><i></i><div><b class="c-their-ai">Refund emails</b><span>Ben</span></div><em>live</em></div>
+      <div class="a-bar"><div class="a-in">Message</div><div class="a-btns"><span class="btn2 primary">Send <span class="kbd" data-layout-ignore>Alt K</span></span><span class="btn2">Ask AI <span class="kbd" data-layout-ignore>Alt J</span></span></div></div>
+    </div>
+  </section>
+
+  <section id="sEnd" class="layer clip" data-start="21.45" data-duration="3.05" data-track-index="5">
+    <div id="end">
+      <div class="word" id="wm"><span class="d">$</span>collab</div>
+      <div class="cta1" id="cta1">One line. That's the setup.</div>
+      <div class="cta2" id="cta2">Link in bio</div>
+      <div class="foot" id="foot">collab lite · Mac or Linux</div>
+    </div>
+  </section>
+
+  <section id="caps" class="layer clip" data-start="0" data-duration="21.65" data-track-index="6">
+    <div class="tag" id="tag"><span class="d">$</span>collab lite</div>
+    <div id="timer"><i></i><span id="tval">0:00</span></div>
+    <h1 data-layout-allow-overlap class="head" id="h1">One line.</h1>
+    <h1 data-layout-allow-overlap class="head" id="h1s">Your team's AI is connected.</h1>
+    <h1 data-layout-allow-overlap class="head" id="h2">Copy the line.</h1>
+    <h1 data-layout-allow-overlap class="head" id="h3">Paste it in your project folder.</h1>
+    <h1 data-layout-allow-overlap class="head" id="h4">Your name. A task name.</h1>
+    <h1 data-layout-allow-overlap class="head" id="h5">Send the invite link.</h1>
+    <h1 data-layout-allow-overlap class="head" id="h6">Ben pastes it.</h1>
+    <h1 data-layout-allow-overlap class="head" id="h7">Both Claudes, live in one task.</h1>
+  </section>
+
+  <audio id="music" src="assets/music/happy-beats-business-moves-vol-10-by-ende-dot-app.mp3" data-start="0" data-duration="24.5" data-track-index="10"
+    data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":0},{"t":0.3,"v":0.3},{"t":22.3,"v":0.3},{"t":24.5,"v":0}]}]}'></audio>
+  <audio id="sfx" src="assets/sfx/sfx-mix.wav" data-start="0" data-duration="24.5" data-track-index="11" data-volume="1"></audio>
+</div>
+
+<script>
+  const q = (s) => document.querySelector(s);
+  const qa = (s) => [...document.querySelectorAll(s)];
+  const EASE_IN = "expo.out";
+  qa(".head").forEach((h) => {
+    h.innerHTML = h.textContent.trim().split(/\s+/).map((w) =>
+      `<span class="w"><span class="wi">${w === "$collab" ? '<span class="mk"><span class="d">$</span>collab</span>' : w}</span></span>`).join(" ");
+  });
+
+  document.fonts.ready.then(() => {
+  const tl = gsap.timeline({ paused: true });
+  const headIn = (id, t) => tl.fromTo(`#${id} .wi`, { yPercent: 115 }, { yPercent: 0, duration: 0.6, ease: EASE_IN, stagger: 0.05 }, t);
+  const headOut = (id, t) => tl.to(`#${id} .wi`, { yPercent: -115, duration: 0.3, ease: "power3.in", stagger: 0.015 }, t);
+  const typeText = (el, text, t, cps) => {
+    const o = { n: 0 }; el.textContent = "";
+    tl.to(o, { n: text.length, duration: text.length / cps, ease: "none", onUpdate: () => { el.textContent = text.slice(0, Math.round(o.n)); } }, t);
+  };
+  // terminal lines appear at once; the terminal scrolls to keep the newest line in view
+  const scroll = { tbA: 0, tbB: 0 };
+  const show = (id, t) => {
+    tl.fromTo(id, { opacity: 0 }, { opacity: 1, duration: 0.12, ease: "none" }, t);
+    const el = q(id), tb = el.parentElement, view = tb.parentElement.clientHeight - 30;
+    const bottom = el.offsetTop + el.offsetHeight;
+    if (bottom - scroll[tb.id] > view) {
+      // scroll by whole lines, so the top line is never cut in half
+      const need = bottom - view;
+      scroll[tb.id] = Math.min(...[...tb.children].filter((c) => !c.classList.contains("gap")).map((c) => c.offsetTop - 4).filter((y) => y >= need));
+      tl.to(tb, { y: -scroll[tb.id], duration: 0.3, ease: "power2.out" }, t);
+    }
+  };
+  const pop = (sel, t, y = 14) => tl.fromTo(sel, { opacity: 0, y }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, t);
+
+  tl.fromTo("#grid", { x: 0, y: 0 }, { x: -48, y: -96, duration: 24, ease: "none" }, 0);
+
+  // ---- 1. hook: one line
+  tl.fromTo("#tag", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 0);
+  headIn("h1", 0.04);
+  headIn("h1s", 0.3);
+  tl.fromTo("#page", { y: 120, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: EASE_IN }, 0.2);
+  tl.set("#copy1", { opacity: 0 }, 0);
+  tl.set("#timer", { opacity: 0 }, 0);
+
+  // ---- 2. copy the line
+  headOut("h1", 2.6); headOut("h1s", 2.62);
+  headIn("h2", 2.85);
+  tl.fromTo("#cursor", { x: 820, y: 1500, opacity: 0 }, { x: 820, y: 1500, opacity: 1, duration: 0.1 }, 2.8);
+  tl.to("#cursor", { x: 838, y: 1168, duration: 0.6, ease: "power3.inOut" }, 2.9);
+  tl.to("#copyBtn", { scale: 0.94, duration: 0.07 }, 3.52);
+  tl.to("#copyBtn", { scale: 1, duration: 0.2, ease: "back.out(2)" }, 3.59);
+  tl.to("#cursor", { scale: 0.9, duration: 0.07, transformOrigin: "10% 10%" }, 3.52);
+  tl.to("#cursor", { scale: 1, duration: 0.15 }, 3.59);
+  tl.set("#copy0", { opacity: 0 }, 3.56); tl.set("#copy1", { opacity: 1 }, 3.56);
+  // the timer starts when the line is copied and stops when both Claudes are live: 3.6 s to 19.05 s
+  tl.fromTo("#timer", { opacity: 0, y: -10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 3.6);
+  const clock = { s: 0 };
+  const tval = q("#tval");
+  const drawClock = () => { const s = Math.floor(clock.s); tval.textContent = `0:${String(s).padStart(2, "0")}`; };
+  tl.to(clock, { s: 15.45, duration: 15.45, ease: "none", onUpdate: drawClock }, 3.6);
+  tl.to("#timer", { borderColor: "rgba(79,179,169,.9)", backgroundColor: "rgba(79,179,169,.18)", duration: 0.3 }, 19.05);
+  tl.fromTo("#timer", { scale: 1 }, { scale: 1.12, duration: 0.15, yoyo: true, repeat: 1, ease: "power2.out" }, 19.05);
+
+  // ---- 3. paste it
+  headOut("h2", 4.55);
+  tl.to(["#page", "#cursor"], { y: "-=60", opacity: 0, duration: 0.35, ease: "power3.in" }, 4.55);
+  headIn("h3", 4.8);
+  tl.fromTo("#tA", { y: 100, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: EASE_IN }, 4.75);
+  const aLines = Array.from({ length: 16 }, (_, i) => `#a${i}`);
+  tl.set(aLines.slice(1), { opacity: 0 }, 0);
+  tl.set(["#cmdA", "#ff", "#copied"], { opacity: 0 }, 0);
+  tl.set("#selA", { scaleX: 0 }, 0);
+  tl.set("#cmdA", { opacity: 1 }, 5.3);                     // pasted
+  tl.set("#crA", { opacity: 0 }, 5.65);                     // Enter
+  pop("#ff", 5.8, 0);
+  show("#a1", 5.85); show("#a2", 6.15); show("#a3", 6.45);
+  tl.to("#ff", { opacity: 0, duration: 0.3 }, 7.05);
+  show("#a4", 6.8);
+  show("#a5", 7.1); show("#a6", 7.4);
+
+  // ---- 4. your name, a task name
+  headOut("h3", 7.85);
+  headIn("h4", 8.1);
+  show("#a7", 8.25); show("#a8", 8.5); show("#a9", 9.15);
+  show("#a10", 9.5); show("#a11", 9.75);
+  typeText(q("#tyTask"), "Refund flow", 10.0, 22);
+  show("#a12", 10.8);
+
+  // ---- 5. send the invite link
+  headOut("h4", 11.35);
+  headIn("h5", 11.6);
+  show("#a13", 11.65); show("#a14", 11.9);
+  tl.to("#selA", { scaleX: 1, duration: 0.45, ease: "power2.inOut" }, 12.55);
+  pop("#copied", 12.95, 6);
+  show("#a15", 13.3);
+
+  // ---- 6. Ben pastes it
+  headOut("h5", 14.15);
+  tl.to("#tA", { y: -60, opacity: 0, duration: 0.35, ease: "power3.in" }, 14.15);
+  headIn("h6", 14.4);
+  tl.fromTo("#tB", { y: 100, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: EASE_IN }, 14.35);
+  tl.set(["#b1", "#b2", "#b3", "#b4", "#b5", "#b6", "#b7", "#b8", "#cmdB"], { opacity: 0 }, 0);
+  tl.set("#cmdB", { opacity: 1 }, 14.75);
+  show("#b1", 14.95); show("#b2", 15.1); show("#b3", 15.25);
+  show("#b4", 15.5); show("#b5", 15.75); show("#b6", 16.0); show("#b7", 16.2); show("#b8", 16.5);
+
+  // ---- 7. both live
+  headOut("h6", 18);
+  tl.to("#tB", { y: -60, opacity: 0, duration: 0.35, ease: "power3.in" }, 18);
+  headIn("h7", 18.25);
+  tl.fromTo("#app", { y: 100, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: EASE_IN }, 18.2);
+  pop("#cx1", 18.65, 20);
+  pop("#cx2", 19.05, 20);
+
+  // ---- 8. end card
+  headOut("h7", 21.25);
+  tl.to("#app", { y: -60, opacity: 0, duration: 0.35, ease: "power3.in" }, 21.25);
+  tl.to(["#tag", "#timer"], { opacity: 0, duration: 0.3 }, 21.25);
+  tl.fromTo("#wm", { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.6, ease: EASE_IN }, 21.55);
+  pop("#cta1", 21.8, 24);
+  pop("#cta2", 22.05, 24);
+  pop("#foot", 22.25, 16);
+
+  window.__timelines["main"] = tl;
+  });
+</script>
+</body>
+</html>
