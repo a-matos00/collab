@@ -205,8 +205,17 @@ footer a { color: var(--muted); text-decoration: none; }
 
 COPY_SCRIPT = """<script>
 for (const b of document.querySelectorAll('.copy')) b.onclick = async () => {
-  await navigator.clipboard.writeText(b.parentElement.querySelector('code').dataset.cmd);
-  b.textContent = 'Copied';
+  const code = b.parentElement.querySelector('code');
+  try {
+    await navigator.clipboard.writeText(code.dataset.cmd);
+    b.textContent = 'Copied';
+  } catch {  // no clipboard access (an older browser, or a certificate the browser does not trust): select it instead
+    const range = document.createRange();
+    range.selectNodeContents(code.querySelector('.c'));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    b.textContent = 'Selected';
+  }
   setTimeout(() => { b.textContent = 'Copy'; }, 1600);
 };
 </script>"""
@@ -229,7 +238,7 @@ def install_box(command: str) -> str:
     c = html.escape(command)
     return f"""<div class="install"><div class="term">
   <div class="bar">your project folder</div>
-  <div class="line"><code data-cmd="{c}"><span class="p">$</span>{c}</code><button class="copy" type="button">Copy</button></div>
+  <div class="line"><code data-cmd="{c}"><span class="p">$</span><span class="c">{c}</span></code><button class="copy" type="button">Copy</button></div>
 </div></div>"""
 
 
@@ -341,7 +350,8 @@ def landing(command: str) -> str:
 <section class="hero">
   <h1>Access your team's context. Collaborate seamlessly.</h1>
   {install_box(command)}
-  <p class="hint">Mac or Linux. Paste it in a terminal in your project folder · <a href="/how">How it works</a></p>
+  <p class="hint">macOS or Linux. Paste it in a terminal in your project folder: it installs what is missing, asks
+  what you are working on and starts Claude · <a href="/how">How it works</a></p>
 </section>
 <section class="feats">{"".join(f'<div class="feat">{svg}<h3>{text}</h3></div>' for svg, text in FEATURES)}</section>
 <section class="shown">
@@ -350,33 +360,54 @@ def landing(command: str) -> str:
 </main>""")
 
 
+def invite(command: str, lite: bool = True) -> str:
+    """The page an invite link opens: the one line that installs collab and joins with this link."""
+    then = ("joins the task and starts Claude there" if lite else
+            "and joins the team; then start Claude Code with <span class=\"k\">collab</span> instead of claude")
+    return shell("Join on collab", f"""<main>
+<section class="hero">
+  <h1>You are invited to a task</h1>
+  <p class="sub">Paste this in a terminal in your project folder. It installs what is missing, {then}.</p>
+  {install_box(command)}
+  <p class="hint">The link works once, within 24 hours, and only for you: do not pass it on ·
+  <a href="/how">How it works</a></p>
+</section>
+</main>""")
+
+
 def how(command: str) -> str:
     return shell("How collab works", f"""<main><section class="doc">
 <h1>How it works</h1>
-<p class="sub">From nothing to a shared task in a few minutes. You need a Mac or Linux laptop and a Claude account.</p>
+<p class="sub">From nothing to a shared task in about a minute. You need a Mac or Linux laptop and a Claude account.</p>
 <ol class="steps">
   <li><h3>Paste the line in your project folder</h3>
     <p>Open a terminal in the folder you work in and paste:</p>
     {install_box(command)}
-    <p>It installs what is missing: uv, Claude Code, the GitHub CLI and collab. Pasting it again later upgrades collab.</p></li>
-  <li><h3>Name yourself and your task</h3>
-    <p>collab asks for your name, which teammates see, and what you are working on. That becomes the task.</p></li>
+    <p>It installs what is missing, side by side: uv, Claude Code, GitHub's gh and collab. What you have already is
+    left alone, so pasting it again takes a second, and updates collab when the server has a newer one.</p></li>
+  <li><h3>Say what you are working on</h3>
+    <p>That is the one question, and its answer names the task. Teammates see you by your git name; collab asks for a
+    name only when git has none. Change it later with <span class="k">collab-lite name NAME</span>.</p></li>
   <li><h3>Put the code on GitHub, if you want</h3>
-    <p>Say yes and collab signs you in to GitHub, makes the folder a private repository with a <span class="k">.gitignore</span>
-    that leaves out secrets such as <span class="k">.env</span> and keys, and pushes it. From then on new commits are pushed for you. Uncommitted changes never are.</p></li>
-  <li><h3>Invite a teammate</h3>
-    <p>In the chat, press <b>Invite</b> and send the link yourself. Your teammate pastes it into a terminal the same way.
-    The link works once, within 24 hours. They join the task and, if it has a repository, get access and a copy of the code.</p></li>
+    <p>Say yes and collab makes the folder a private repository, with a <span class="k">.gitignore</span> that leaves
+    out secrets such as <span class="k">.env</span> and keys, and pushes it. From then on your commits are pushed for
+    you; uncommitted changes never are.</p></li>
+  <li><h3>Send the invite link</h3>
+    <p>When Claude starts, an invite link is already on your clipboard: send it to one teammate. It works once, within
+    24 hours. They open it and paste its line in their project folder: they join with no questions, and get the
+    code if it is on GitHub. For more teammates, run <span class="k">collab-lite invite</span> or use <b>Members</b>
+    in the app.</p></li>
   <li><h3>Work with <span class="k">claude</span> as usual</h3>
-    <p>Claude Code opens in the folder, already part of the task. After your first message the conversation becomes a
-    context of the task. Name it with <span class="k">/rename</span> in Claude Code, or from its popup in the chat.</p></li>
-  <li><h3>More tasks, with their specs</h3>
-    <p>In the app, the <b>+ New task</b> button makes another task. Give it a GitHub repository and attach documents
-    such as a functional spec, as text, PDF, Word, Excel, PowerPoint or images. Ask AI reads both. Add more documents
-    to a task later with <b>Add files</b> or <b>Add folder</b> under its description.</p></li>
+    <p>Claude Code opens in the folder, already part of the task, and so does a plain <span class="k">claude</span>
+    there from now on. After your first message the conversation becomes a context of the task. Name it with
+    <span class="k">/rename</span> in Claude Code, or from its popup in the chat.</p></li>
   <li><h3>Chat and ask</h3>
-    <p>The chat page shows the task's messages and contexts. Click a context to see what it shared. Press <b>Ask AI</b>
+    <p>The app shows the task's messages and contexts. Click a context to see what it shared. Press <b>Ask AI</b>
     to have a fresh Claude answer from all the contexts in the task.</p></li>
+  <li><h3>More tasks, with their specs</h3>
+    <p><b>+ New task</b> in the app makes another task. Give it a GitHub repository and attach documents such as a
+    functional spec, as text, PDF, Word, Excel, PowerPoint or images; Ask AI reads both. Add more later with
+    <b>Add files</b> or <b>Add folder</b> under its description.</p></li>
 </ol>
 <h2>Questions</h2>
 <div class="faq">
@@ -385,6 +416,11 @@ def how(command: str) -> str:
     and the pushed commit of the branch it works on. Uncommitted or unpushed code is not shared.</p></details>
   <details><summary>Who can read it</summary>
     <p>Only the members of the task. Everything is encrypted on your laptop before it is sent, and the server stores data it cannot read.</p></details>
+  <details><summary>Do we need to be in the same office</summary>
+    <p>No. Laptops reach the server over the internet from anywhere, and what they send is encrypted end to end.</p></details>
+  <details><summary>Something is not working</summary>
+    <p>Run <span class="k">collab-lite status</span> in the project folder. It checks the server and its certificate,
+    the local gateway, the keychain, Claude Code and the folder's task, and says what to do about anything that fails.</p></details>
   <details><summary>Does a slash command like /resume start a context</summary>
     <p>No. A conversation becomes a context only after a real message. Reopening Claude Code in the same project shows as the same context.</p></details>
 </div>
