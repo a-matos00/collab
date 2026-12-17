@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07080d">
 <title>collab</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
 <style>
-
   :root {
     --sunken: #07080d;
     --bg: #0b0d14;
@@ -18,169 +18,324 @@
     --raised-hover: #222735;
     --line: rgba(238, 240, 245, .08);
     --line-strong: rgba(238, 240, 245, .14);
+    --line-hover: rgba(238, 240, 245, .24);
     --text: #eef0f5;
     --muted: #a3a9b8;
     --faint: #7a8296;
     --accent: #4fb3a9;
+    --accent-hi: #74cdc3;
+    --accent-soft: rgba(79, 179, 169, .12);
     --accent-line: rgba(79, 179, 169, .45);
     --ok: #4cc38a;
     --danger: #e5484d;
-
-    --me: #8fa8d8;
-    --them: #8fbf9f;
-    --my-agent: #d9a866;
-    --their-agent: #d98a80;
-    --sans: 'IBM Plex Sans', system-ui, sans-serif;
-    --mono: 'IBM Plex Mono', ui-monospace, monospace;
-    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --danger-text: #f0787c;
+    --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+    /* one motion system: out for things arriving, in-out for things moving, spring for small confirmations */
+    --ease: cubic-bezier(.22, 1, .36, 1);
+    --ease-io: cubic-bezier(.65, 0, .35, 1);
+    --spring: cubic-bezier(.34, 1.56, .64, 1);
+    --t1: 120ms; --t2: 200ms; --t3: 320ms;
+    --measure: 760px;
     color-scheme: dark;
     scrollbar-color: var(--raised) transparent;
+    scrollbar-width: thin;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
     background: var(--bg); color: var(--text);
     font: 14px/20px var(--sans);
-    display: grid; grid-template-rows: auto 1fr;
+    -webkit-font-smoothing: antialiased;
+    display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
   }
   button, select, textarea, input { font: inherit; color: inherit; }
-  button, a, input, textarea { transition: color 150ms var(--ease), background-color 150ms var(--ease), border-color 150ms var(--ease); }
+  button { -webkit-tap-highlight-color: transparent; }
+  button, a, input, textarea { transition: color var(--t1) var(--ease), background-color var(--t1) var(--ease), border-color var(--t1) var(--ease), opacity var(--t1) var(--ease); }
   [hidden] { display: none !important; }
   a { color: inherit; }
-  svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-  :focus-visible { outline: 2px solid rgba(238, 240, 245, .5); outline-offset: 2px; }
+  code, kbd, .mono { font-family: var(--mono); }
+  svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ::selection { background: rgba(79, 179, 169, .3); }
+  .grow { flex: 1; min-width: 0; }
+  .muted { color: var(--muted); }
+  .faint { color: var(--faint); }
+  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .col { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
-  header { display: flex; align-items: center; gap: 24px; height: 48px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--sunken); }
-  .brand { font-weight: 500; font-size: 16px; }
+  /* ---------- header ---------- */
+  header { flex: none; display: flex; align-items: center; gap: 16px; height: 52px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--line); background: var(--sunken); }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 15px; letter-spacing: -.01em; text-decoration: none; }
+  .brand-mark { font: 500 15px/1 var(--mono); color: var(--accent); }
   #nav { display: flex; gap: 4px; }
+  body.lite #nav { display: none; }
   #nav a { display: flex; align-items: center; height: 32px; padding: 0 12px; border-radius: 8px; color: var(--muted); text-decoration: none; }
   #nav a:hover { color: var(--text); }
   #nav a.active { color: var(--text); background: var(--raised); }
-  #me { font-family: var(--mono); font-size: 13px; color: var(--muted); margin-left: auto; }
-  #error { color: var(--danger); font-size: 13px; }
+  #conn { display: inline-flex; align-items: center; gap: 8px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--raised); color: var(--muted); font-size: 12px; }
+  #conn::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); animation: breathe 1.6s var(--ease-io) infinite; }
+  .me-chip { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 
   .count-bubble {
     display: inline-block; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; margin-left: 8px;
-    background: var(--accent); color: var(--sunken); font-size: 12px; font-weight: 500; line-height: 16px; text-align: center;
+    background: var(--accent); color: var(--sunken); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center;
     font-variant-numeric: tabular-nums;
   }
   .bell-btn { position: relative; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; background: none; border: 0; border-radius: 8px; color: var(--muted); cursor: pointer; }
   .bell-btn:hover, #bell.open .bell-btn { color: var(--text); background: var(--raised); }
-  .bell-count { position: absolute; top: 0; right: -4px; margin-left: 0; }
+  .bell-count { position: absolute; top: 2px; right: -2px; margin-left: 0; animation: pop var(--t3) var(--spring); }
 
   .menu { position: relative; }
   .menu-list {
-    display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; min-width: 100%;
+    display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 40; min-width: 100%;
     background: var(--panel); border: 1px solid var(--line-strong); border-radius: 12px; padding: 4px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .4);
   }
-  .menu.open .menu-list { display: block; animation: menu-in 180ms var(--ease); }
-  @keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
+  .menu.open .menu-list { display: block; animation: rise var(--t2) var(--ease); }
+  .menu.up .menu-list { top: auto; bottom: calc(100% + 4px); }
   .menu-list button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; text-align: left; background: none; border: 0; border-radius: 8px; padding: 0 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
   .menu-list button:hover, .menu-list button.current { background: var(--raised); color: var(--text); }
   #bell .notif-list { left: auto; right: 0; width: min(384px, calc(100vw - 32px)); max-height: 70vh; overflow-y: auto; }
   .notif-list .notif { display: block; height: auto; white-space: normal; padding: 8px 12px; line-height: 20px; }
   .notif-list .notif.unread { color: var(--text); }
   .notif-list .notif.unread::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: 2px; }
-  .notif .when { display: block; font: 12px/16px var(--mono); color: var(--faint); margin-top: 4px; }
-  .notif-empty { padding: 8px 12px; color: var(--faint); }
+  .notif .when { display: block; font-size: 12px; line-height: 16px; color: var(--faint); margin-top: 2px; }
+  .notif-empty { padding: 12px; color: var(--faint); }
 
-  .picker > .menu-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px 0 12px; background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); cursor: pointer; text-align: left; }
-  .picker > .menu-btn:hover { border-color: rgba(238, 240, 245, .24); }
-  .picker > .menu-btn span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .picker > .menu-btn .icon { color: var(--faint); }
-  .picker .menu-list { max-height: 240px; overflow-y: auto; }
+  #offline { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 16px; background: #1c1416; border-bottom: 1px solid rgba(229, 72, 77, .35); color: var(--text); font-size: 13px; text-align: center; animation: rise var(--t3) var(--ease); }
+  #offline code { background: var(--raised); padding: 1px 6px; border-radius: 4px; font-size: 12px; }
 
+  /* ---------- controls ---------- */
   textarea, input { background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 12px; }
-  input { height: 32px; min-width: 0; }
-  textarea { width: 100%; resize: vertical; min-height: 40px; }
-  textarea:hover, input:hover { border-color: rgba(238, 240, 245, .24); }
-  textarea:focus, input:focus { outline: none; border-color: rgba(238, 240, 245, .4); }
+  input { height: 36px; min-width: 0; }
+  textarea { width: 100%; resize: vertical; min-height: 40px; line-height: 20px; }
+  textarea:hover, input:hover { border-color: var(--line-hover); }
+  textarea:focus, input:focus { outline: none; border-color: var(--accent-line); }
+  ::placeholder { color: var(--faint); }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px;
     background: var(--raised); border: 1px solid var(--line); border-radius: 8px; color: var(--text); cursor: pointer; white-space: nowrap; text-decoration: none;
+    transition: background-color var(--t1) var(--ease), border-color var(--t1) var(--ease), transform var(--t1) var(--ease), color var(--t1) var(--ease);
   }
   .btn:hover { background: var(--raised-hover); }
-  .btn:active { transform: scale(.98); }
-  .btn.small { height: 28px; padding: 0 12px; font-size: 13px; }
+  .btn:active { transform: scale(.97); }
+  .btn.small { height: 28px; padding: 0 10px; font-size: 13px; }
+  .btn.lg { height: 40px; padding: 0 16px; font-size: 14px; }
   .btn:disabled { opacity: .5; cursor: default; transform: none; }
-  .btn.primary { background: var(--text); border-color: var(--text); color: var(--sunken); font-weight: 500; }
+  .btn.primary { background: var(--text); border-color: var(--text); color: var(--sunken); font-weight: 500; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12); }
   .btn.primary:hover { background: #ffffff; }
-  .btn.danger { color: var(--danger); }
+  .btn.ghost { background: none; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { background: var(--raised); color: var(--text); }
+  .btn.danger { color: var(--danger-text); }
+  .btn.done { color: var(--accent-hi); }
   .keys { display: inline-flex; gap: 2px; margin-left: 4px; }
-  kbd { display: inline-block; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px; border: 1px solid currentColor; font: 11px/14px var(--mono); text-align: center; opacity: .6; }
+  kbd { display: inline-block; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line-strong); border-bottom-width: 2px; font: 11px/15px var(--mono); text-align: center; color: var(--muted); background: var(--raised); }
+  .btn.primary kbd { background: rgba(7, 8, 13, .08); border-color: rgba(7, 8, 13, .2); color: rgba(7, 8, 13, .6); }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; flex: none; }
+  .icon-btn:hover, .menu.open .icon-btn { background: var(--raised); color: var(--text); }
+  .link-btn { background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: var(--line-hover); text-underline-offset: 3px; }
+  .link-btn:hover { color: var(--text); }
+  .warn, .danger-text, .menu-list button.danger-text { color: var(--danger-text); }
 
-  .view { min-height: 0; }
-  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
-  .dot.live { background: var(--ok); }
-  .muted { color: var(--muted); }
-  .faint { color: var(--faint); }
-  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .col { min-height: 0; overflow-y: auto; }
-  .new-mark { color: var(--text); font-size: 12px; margin-left: 8px; }
-  .earlier { display: flex; justify-content: center; padding: 8px 24px; }
-  .cards-head { display: flex; justify-content: flex-end; padding: 0 0 8px; }
-  .c-me { color: var(--me); } .c-them { color: var(--them); }
-  .c-my-agent { color: var(--my-agent); } .c-their-agent { color: var(--their-agent); }
+  /* ---------- identity: a person is a circle, their agent a rounded square in the same colour ---------- */
+  .av { --hue: var(--muted); position: relative; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%;
+        background: color-mix(in srgb, var(--hue) 16%, var(--panel)); color: var(--hue); font-size: 12px; font-weight: 600; letter-spacing: .01em; user-select: none; }
+  .av.sm { width: 24px; height: 24px; font-size: 10px; }
+  .av.xs { width: 20px; height: 20px; font-size: 9px; }
+  .av.agent { border-radius: 8px; font: 600 14px/1 var(--mono); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 35%, transparent); }
+  .av.agent.sm { border-radius: 6px; font-size: 12px; }
+  .av.agent.off { opacity: .55; }
+  .av.working::after { content: ''; position: absolute; inset: -3px; border-radius: inherit; border: 1.5px solid var(--accent); animation: ring 2.4s var(--ease) infinite; pointer-events: none; }
+  .av.agent.working::after { border-radius: 9px; }
+  .live-dot { position: relative; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  .live-dot::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid var(--accent); animation: ring 2.4s var(--ease) infinite; }
+  .stack { display: flex; align-items: center; padding: 2px 4px; border: 0; background: none; border-radius: 16px; cursor: pointer; }
+  .stack:hover { background: var(--raised); }
+  .stack .av { box-shadow: 0 0 0 2px var(--bg); }
+  .stack:hover .av { box-shadow: 0 0 0 2px var(--raised); }
+  .stack .av + .av { margin-left: -3px; }
+  .stack .more { margin-left: 6px; font-size: 12px; color: var(--muted); }
+  .pop { animation: pop 480ms var(--spring); }
 
-  #chatsView { display: grid; grid-template-columns: 280px 1fr 280px; }
+  /* ---------- layout ---------- */
+  .view { flex: 1; min-height: 0; }
+  #chatsView { display: grid; grid-template-columns: 272px minmax(0, 1fr) 296px; }
   body:not(.v-chats) #chatsView, body:not(.v-tasks) #tasksView { display: none; }
-  #list { border-right: 1px solid var(--line); background: var(--sunken); padding: 8px; }
-  #view { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; --chat-w: clamp(640px, 55vw, 1600px); --chat-pad: max(24px, calc((100% - var(--chat-w)) / 2 + 24px)); }
-  #chat > * { max-width: var(--chat-w); margin-inline: auto; }
-  aside { border-left: 1px solid var(--line); background: var(--sunken); }
-  @media (max-width: 1000px) {
-    body { height: auto; }
-    #chatsView { grid-template-columns: 1fr; }
-    #list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
-    #view { min-height: 60vh; }
-    aside { border-left: 0; border-top: 1px solid var(--line); }
-  }
+  #list { border-right: 1px solid var(--line); background: var(--sunken); padding: 12px 8px; }
+  #view { position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; overflow: hidden;
+          --pad: max(24px, calc((100% - var(--measure)) / 2)); }
+  #rail { border-left: 1px solid var(--line); background: var(--sunken); }
+  #scrim { display: none; }
+  @media (min-width: 1181px) { body.lite:not(.has-task) #chatsView { grid-template-columns: 272px minmax(0, 1fr); } }
+  body.lite:not(.has-task) #rail { display: none; }
 
+  /* ---------- task list ---------- */
+  .new-task { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 8px 0 12px; margin-bottom: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); cursor: pointer; font: inherit; }
+  .new-task:hover { color: var(--text); border-color: var(--line-strong); background: var(--raised); }
+  .new-task .grow { text-align: left; }
+  .new-task kbd { opacity: .8; }
+  .list-label { padding: 0 12px 4px; font-size: 12px; color: var(--faint); }
   .pair, .card {
     position: relative; display: block; width: 100%; text-align: left; background: none; border: 0;
     border-radius: 8px; padding: 8px 12px; margin-bottom: 2px; cursor: pointer;
   }
   .pair:hover, .card:hover { background: var(--panel); }
-  .new-task { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 12px; margin-bottom: 8px; background: none; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--muted); cursor: pointer; font: inherit; }
-  .new-task:hover { color: var(--text); border-color: var(--accent); background: var(--panel); }
   .pair.selected, .card.active { background: var(--raised); }
-  .pair.needs-me::before, .pair.new::before, .card.new::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--accent); }
-  .pair.new::before, .card.new::before { background: var(--muted); }
+  .pair.unread::before, .card.new::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 1px; background: var(--accent); }
+  .card.new::before { background: var(--muted); }
   .pair-top { display: flex; align-items: center; gap: 8px; }
-  .pair-name { flex: 1; min-width: 0; }
-  .pair-sub { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--faint); }
-  .pair-sub .status { margin-left: auto; flex: none; }
-  .action { color: var(--accent); }
-  .waiting, .ignored { color: var(--muted); }
-  .ignore { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-  .ignore:hover { color: var(--text); }
+  .pair-name { flex: 1; min-width: 0; color: var(--muted); }
+  .pair.unread .pair-name, .pair.selected .pair-name { color: var(--text); }
+  .pair.unread .pair-name { font-weight: 500; }
+  .pair-time { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .pair-sub { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--faint); }
+  .pair-sub .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pair.unread .pair-sub .grow { color: var(--muted); }
+  .badge { flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--sunken); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+  .list-empty { padding: 8px 12px; color: var(--faint); font-size: 13px; }
 
-  .chat-head { display: flex; align-items: center; height: 48px; padding: 0 var(--chat-pad, 24px); gap: 12px; border-bottom: 1px solid var(--line); }
-  .chat-head:empty { display: none; }
-  body.lite #nav { display: none; }
-  #taskInfo { padding: 12px var(--chat-pad, 24px) 16px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; font-size: 13px; }
-  #taskInfo:empty, #taskInfo.closed > :not(.info-meta) { display: none; }
-  #taskInfo .prose { font-size: 14px; color: var(--text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  #taskInfo .prose.open { display: block; }
-  .info-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); }
-  .info-meta a { color: var(--text); }
-  .info-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
-  .doc-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); text-decoration: none; font-size: 12px; }
-  .doc-chip:hover { background: var(--raised); }
-  .doc-chip a { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
-  .doc-x { background: none; border: 0; padding: 0 0 0 2px; color: var(--faint); cursor: pointer; font-size: 14px; line-height: 1; }
-  .doc-x:hover { color: var(--text); }
-  .doc-chip .faint { font-size: 11px; }
-  .link-btn { background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
-  .link-btn:hover { color: var(--text); }
-  .chat-head .name { font-weight: 500; font-size: 16px; }
-  .head-agent { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-  .head-agent .grow { flex: 1; min-width: 0; }
-  .ctx-row-sub { margin: 2px 0 0; font-size: 12px; line-height: 16px; color: var(--faint); overflow-wrap: anywhere; }
-  .ctx-row-sub b { font-weight: 500; color: var(--muted); }
-  .ctx-row { cursor: pointer; } .ctx-row:hover { background: var(--panel); }
+  /* ---------- chat head and task brief ---------- */
+  .chat-head { display: flex; align-items: center; min-height: 60px; padding: 10px var(--pad); gap: 12px; border-bottom: 1px solid var(--line); }
+  .chat-head:empty { min-height: 0; padding: 0; border: 0; }
+  .head-title { flex: 1; min-width: 0; }
+  .head-title .name { font-weight: 500; font-size: 16px; line-height: 22px; letter-spacing: -.01em; }
+  .head-sub { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; color: var(--faint); margin-top: 2px; }
+  .head-sub .on { color: var(--accent-hi); }
+  .back { display: none; margin-left: -8px; }
+  body.docked:not(.lite) .chat-head [data-people] { display: none; }
 
+  #taskInfo { padding: 12px var(--pad); border-bottom: 1px solid var(--line); display: grid; gap: 10px; font-size: 13px; }
+  #taskInfo:empty { padding: 0; border: 0; }  /* stays in the grid, so the chat keeps its row */
+  .brief { margin: 0; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; white-space: pre-wrap; line-height: 20px; }
+  .brief:hover { color: var(--text); }
+  .brief.open { display: block; color: var(--text); }
+  .info-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; max-width: 260px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); text-decoration: none; font-size: 12px; }
+  .chip:hover { background: var(--raised); border-color: var(--line-strong); }
+  .chip a { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: inherit; text-decoration: none; }
+  .chip .icon { width: 13px; height: 13px; color: var(--faint); }
+  .chip .size { color: var(--faint); font-size: 11px; }
+  .chip-x { background: none; border: 0; padding: 0 0 0 2px; color: var(--faint); cursor: pointer; font-size: 14px; line-height: 1; }
+  .chip-x:hover { color: var(--text); }
+  .chip.add { color: var(--muted); border-style: dashed; background: none; cursor: pointer; font: inherit; font-size: 12px; }
+  .chip.add:hover { color: var(--text); }
+
+  /* ---------- chat ---------- */
+  #chat { padding: 12px 0 8px; scroll-padding-bottom: 16px; }
+  #chat > * { max-width: calc(var(--measure) + 48px); margin-inline: auto; }
+  .msg { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; padding: 2px 24px; }
+  .msg:not(.cont) { margin-top: 14px; }
+  .msg-gutter { display: flex; justify-content: center; padding-top: 2px; }
+  .msg-hover-time { display: block; width: 100%; padding-top: 1px; text-align: right; font-size: 11px; line-height: 20px; color: var(--faint); opacity: 0; font-variant-numeric: tabular-nums; transition: opacity var(--t1) var(--ease); }
+  .msg:hover .msg-hover-time { opacity: 1; }
+  .msg-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 20px; }
+  .msg-name { color: var(--hue); font-weight: 500; }
+  .msg-head time, .msg-note { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-hi); font-size: 11px; font-weight: 500; align-self: center; }
+  .text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 22px; }
+  .text a { color: var(--accent-hi); text-decoration-color: var(--accent-line); text-underline-offset: 2px; }
+  .answer { margin-top: 6px; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .answer .re { display: block; margin: -2px 0 8px; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msg.pending { opacity: .55; }
+  .msg.failed .text { color: var(--muted); }
+  .msg-fail { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 12px; color: var(--danger-text); }
+  .msg-fail .link-btn { font-size: 12px; }
+  .enter { animation: msg-in var(--t3) var(--ease) both; }
+  .msg.mine.enter { animation-name: msg-in-mine; }
+
+  .think { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 10px 24px 2px; }
+  .think-main { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 13px; }
+  .think-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity 140ms var(--ease), transform 140ms var(--ease); }
+  .think-text.swap { opacity: 0; transform: translateY(3px); }
+  .think-text b { font-weight: 500; color: var(--text); }
+  .think-time { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .dots { display: inline-flex; gap: 3px; flex: none; }
+  .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: blink 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
+
+  .day-divider, .unread-divider { display: flex; align-items: center; gap: 12px; padding: 20px 24px 4px; font-size: 12px; line-height: 16px; color: var(--faint); }
+  .day-divider::before, .day-divider::after, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+  .unread-divider { color: var(--accent-hi); padding-top: 16px; }
+  .unread-divider::before { content: ''; width: 0; }
+  .unread-divider::after { background: var(--accent-line); order: -1; }
+  .earlier { display: flex; justify-content: center; padding: 8px 24px; }
+
+  .chat-empty { display: grid; justify-items: center; gap: 12px; padding: 64px 24px 24px; text-align: center; }
+  .chat-empty h2 { margin: 8px 0 0; font-size: 18px; line-height: 26px; font-weight: 500; letter-spacing: -.01em; }
+  .chat-empty p { margin: 0; max-width: 44ch; color: var(--muted); }
+  .chat-empty .btn { margin-top: 8px; }
+
+  .md { overflow-wrap: anywhere; line-height: 22px; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md p { margin: 8px 0; }
+  .md ul, .md ol { margin: 8px 0; padding-left: 20px; }
+  .md li + li { margin-top: 2px; }
+  .md strong { font-weight: 600; }
+  .md code { font: 13px var(--mono); background: var(--raised); padding: 1px 5px; border-radius: 4px; }
+  .md pre { background: var(--sunken); border: 1px solid var(--line); padding: 12px; border-radius: 8px; overflow-x: auto; }
+  .md pre code { background: none; padding: 0; }
+  .md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+  .md th, .md td { border: 1px solid var(--line-strong); padding: 4px 8px; text-align: left; }
+  .md th { color: var(--muted); font-weight: 500; }
+  .md a { color: var(--accent-hi); text-decoration-color: var(--accent-line); text-underline-offset: 2px; }
+  .md h1, .md h2, .md h3 { font-size: 15px; line-height: 22px; font-weight: 600; margin: 12px 0 4px; }
+
+  #jump { position: absolute; left: 50%; bottom: calc(var(--bar-h, 96px) + 12px); transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px; background: var(--text); color: var(--sunken); border: 0; font-size: 13px; font-weight: 500; cursor: pointer; box-shadow: 0 8px 24px rgba(0, 0, 0, .4); animation: rise var(--t3) var(--ease); }
+
+  /* ---------- composer ---------- */
+  #bar { padding: 8px var(--pad) 16px; }
+  #bar:empty { display: none; }
+  .composer { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 14px; transition: border-color var(--t2) var(--ease), box-shadow var(--t2) var(--ease); }
+  .composer:focus-within { border-color: var(--line-hover); }
+  .composer[data-mode="ask"] { border-color: var(--accent-line); box-shadow: 0 0 0 3px rgba(79, 179, 169, .07); }
+  .composer textarea { display: block; border: 0; background: none; resize: none; padding: 12px 16px 4px; min-height: 44px; max-height: 40vh; line-height: 22px; }
+  .composer textarea:focus { border: 0; }
+  .composer-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px 8px; }
+  .modes { display: inline-flex; gap: 2px; padding: 2px; background: var(--sunken); border: 1px solid var(--line); border-radius: 9px; }
+  .modes button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; background: none; border: 0; border-radius: 7px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .modes button:hover { color: var(--text); }
+  .modes button[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+  .composer[data-mode="ask"] .modes button[data-mode="ask"] { background: var(--accent-soft); color: var(--accent-hi); }
+  .composer-hint { flex: 1; min-width: 0; font-size: 12px; color: var(--faint); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .send-btn { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 9px; background: var(--text); color: var(--sunken); cursor: pointer; flex: none; transition: background-color var(--t2) var(--ease), transform var(--t1) var(--ease), opacity var(--t2) var(--ease); }
+  .send-btn:hover { background: #fff; }
+  .send-btn:active { transform: scale(.92); }
+  .send-btn:disabled { background: var(--raised); color: var(--faint); cursor: default; transform: none; }
+  .composer[data-mode="ask"] .send-btn:not(:disabled) { background: var(--accent); color: var(--sunken); }
+  .composer[data-mode="ask"] .send-btn:not(:disabled):hover { background: var(--accent-hi); }
+  .send-btn .icon { width: 16px; height: 16px; stroke-width: 2; }
+  .send-btn.fly .icon { animation: fly 420ms var(--ease); }
+
+  /* ---------- people rail ---------- */
+  .rail-sec { padding: 16px 12px; }
+  .rail-sec + .rail-sec { border-top: 1px solid var(--line); }
+  .rail-title { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 8px; font-size: 13px; color: var(--muted); }
+  .rail-close { display: none; }
+  .person { padding: 4px 0 8px; }
+  .person-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 8px; }
+  .person-name { flex: 1; min-width: 0; font-weight: 500; }
+  .person-agents { margin: 0 0 0 23px; padding-left: 8px; border-left: 1px solid var(--line); }
+  .agent-row { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; column-gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+  .agent-row:hover { background: var(--panel); }
+  .agent-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-status { display: block; margin-top: 1px; font-size: 12px; line-height: 16px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-status.on { color: var(--accent-hi); }
+  .person-empty { margin: 0 0 0 23px; padding: 4px 0 4px 18px; border-left: 1px solid var(--line); font-size: 12px; line-height: 18px; color: var(--faint); }
+  .person-empty code { font-size: 11px; color: var(--muted); background: var(--raised); padding: 0 4px; border-radius: 4px; }
+  .invite-card { margin: 8px 0 0; padding: 16px; border: 1px dashed var(--line-strong); border-radius: 12px; }
+  .invite-card p { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+  .invite-card > .btn { width: 100%; }
+  .invite-link .btn { flex: none; }
+  .invite-made { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; animation: rise var(--t3) var(--ease); }
+  .invite-link { display: flex; align-items: center; gap: 8px; font: 12px/18px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 6px 6px 6px 10px; }
+  .invite-link span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+  .invite-made .note { font-size: 12px; line-height: 16px; color: var(--faint); }
+  .rail-foot { padding: 16px 8px 0; font-size: 13px; }
+
+  /* full mode's side tabs */
   #sideTabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
+  body.lite #sideTabs { display: none; }
   #sideTabs button { flex: 1; height: 32px; background: none; border: 0; border-radius: 8px; color: var(--muted); cursor: pointer; }
   #sideTabs button:hover { color: var(--text); }
   #sideBlock[data-tab="files"] #sideTabs [data-tab="files"],
@@ -193,44 +348,6 @@
   #chatCommentForm { padding: 8px 16px; }
   .side-pane { padding: 8px 0; }
   .side-agent { padding: 8px 16px; }
-  .side-agent + .side-agent { border-top: 1px solid var(--line); }
-  .add-agent { display: grid; gap: 8px; }
-  .add-agent .btn { justify-self: start; }
-  .modes { display: flex; gap: 2px; margin-top: 8px; padding: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-  .modes button { flex: 1; height: 24px; background: none; border: 0; border-radius: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
-  .modes button:hover { color: var(--text); }
-  .modes button.current { background: var(--raised); color: var(--text); }
-  .side-agent .mode { display: block; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--faint); }
-
-  #chat { padding: 8px 0 16px; }
-  .line { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 8px 24px; }
-  .line-time { color: var(--faint); font: 12px/20px var(--sans, system-ui, sans-serif); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .line-name { font-weight: 500; font-size: 13px; }
-  .line-sub { color: var(--faint); font-weight: 400; margin-left: 8px; font-size: 12px; }
-  .line-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .line.system .line-text { font-size: 13px; }
-  .unread-divider { display: flex; align-items: center; gap: 12px; padding: 8px 24px; color: var(--accent); font-size: 12px; line-height: 16px; }
-  .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--accent-line); }
-  .day-divider { display: flex; align-items: center; gap: 12px; padding: 12px 24px 4px; color: var(--faint); font-size: 12px; line-height: 16px; }
-  .day-divider::before, .day-divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-
-  .md { overflow-wrap: anywhere; }
-  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
-  .md p { margin: 8px 0; }
-  .md code { font: 13px var(--mono); background: var(--raised); padding: 0 4px; border-radius: 4px; }
-  .md pre { background: var(--sunken); border: 1px solid var(--line); padding: 12px; border-radius: 8px; overflow-x: auto; }
-  .md pre code { background: none; padding: 0; }
-  .md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
-  .md th, .md td { border: 1px solid var(--line-strong); padding: 4px 8px; text-align: left; }
-  .md th { color: var(--muted); font-weight: 500; }
-  .md a { color: var(--text); text-decoration-color: var(--faint); text-underline-offset: 2px; }
-
-  #bar { border-top: 1px solid var(--line); padding: 16px var(--chat-pad); display: flex; gap: 8px; align-items: flex-end; }
-  #bar:empty { display: none; }
-  #bar textarea { flex: 1; }
-  #bar .buttons { display: grid; gap: 8px; }
-  #bar .buttons .btn { justify-content: space-between; }
-
   .file { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 16px; font-size: 13px; }
   .file a, .file .folder-name { color: var(--text); font-family: var(--mono); text-decoration: none; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file a:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 2px; }
@@ -240,12 +357,29 @@
   .file .icon { color: var(--faint); }
   .add-file { margin: 8px 16px; display: inline-block; }
 
+  /* ---------- first run ---------- */
+  #hero { display: grid; place-items: center; padding: 32px 24px; overflow-y: auto; }
+  .hero { display: grid; justify-items: center; gap: 16px; max-width: 460px; text-align: center; animation: rise 480ms var(--ease) both; }
+  .hero h1 { margin: 8px 0 0; font-size: 28px; line-height: 34px; font-weight: 500; letter-spacing: -.02em; }
+  .hero p { margin: 0; color: var(--muted); font-size: 15px; line-height: 24px; }
+  .hero .small { font-size: 13px; color: var(--faint); }
+  .hero .btn { margin-top: 8px; }
+  .hero-art { width: 240px; height: 96px; overflow: visible; }
+  .hero-art .travel { animation: travel 3.2s var(--ease-io) infinite; }
+  .hero-art .travel.back { animation-delay: 1.6s; }
+
+  /* ---------- toasts ---------- */
+  #toasts { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 60; display: grid; gap: 8px; justify-items: center; width: min(440px, calc(100vw - 32px)); pointer-events: none; }
+  .toast { display: flex; align-items: center; gap: 10px; max-width: 100%; padding: 10px 14px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line-strong); color: var(--text); font-size: 13px; line-height: 18px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); pointer-events: auto; cursor: default; animation: toast-in var(--t3) var(--spring) both; overflow-wrap: anywhere; }
+  .toast.error { border-color: rgba(229, 72, 77, .5); background: #22161a; }
+  .toast.out { animation: toast-out var(--t2) var(--ease) both; }
+  .toast .tick { color: var(--accent-hi); }
+
+  /* ---------- full mode: tasks view ---------- */
   #tasksView { display: grid; grid-template-columns: 280px 1fr; }
   #cards { border-right: 1px solid var(--line); background: var(--sunken); overflow-y: auto; padding: 8px; }
-  @media (max-width: 1000px) {
-    #tasksView { grid-template-columns: 1fr; }
-    #cards { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
-  }
+  .cards-head { display: flex; justify-content: flex-end; padding: 0 0 8px; }
+  .new-mark { color: var(--text); font-size: 12px; margin-left: 8px; }
   .card-name { font-weight: 500; }
   .card-sub { font-size: 12px; line-height: 16px; color: var(--faint); margin-top: 4px; font-variant-numeric: tabular-nums; }
   #task { overflow-y: auto; padding: 32px; }
@@ -253,11 +387,14 @@
   .task-head { display: flex; align-items: center; gap: 12px; }
   .task-head h1 { font-size: 20px; line-height: 28px; font-weight: 500; margin: 0; flex: 1; }
   .task-meta { font-size: 13px; color: var(--faint); margin-top: 4px; }
+  .jira-key { font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  .jira-key a { color: inherit; }
   .section { margin-top: 32px; }
   .section-head { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
-  .section-head .btn { margin-left: auto; }
+  .section-head .btn, .section-head .link-btn { margin-left: auto; }
   .section-head .btn + .btn { margin-left: 0; }
   .section-head .count { color: var(--faint); font-variant-numeric: tabular-nums; }
+  .section-head .link-btn { font-size: 12px; }
   .prose { white-space: pre-wrap; }
   .prose.md { white-space: normal; }
   .row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 4px 0; font-size: 14px; }
@@ -265,114 +402,182 @@
   .row .picker { flex: 1; min-width: 0; }
   .member { font-size: 12px; line-height: 16px; color: var(--faint); margin: 16px 0 4px; }
   .member:first-child { margin-top: 0; }
-  .view-title { font-size: 20px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; }
-  .view-meta { font-size: 13px; color: var(--muted); margin-top: 4px; }
-  .view-section { margin-top: 24px; }
+  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+  .dot.live { background: var(--ok); }
+  .picker > .menu-btn { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px 0 12px; background: var(--sunken); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); cursor: pointer; text-align: left; }
+  .picker > .menu-btn span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker .menu-list { max-height: 240px; overflow-y: auto; }
   .edit-area { display: grid; gap: 8px; }
-  .task-add { display: flex; gap: 8px; margin-top: 16px; }
+  .edit-area .buttons { display: flex; gap: 8px; justify-content: flex-end; }
+  .task-add { display: flex; gap: 8px; margin-top: 12px; }
   .task-files .file { padding-right: 0; }
   .task-files .file:hover { background: none; }
-  .edit-area .buttons { display: flex; gap: 8px; justify-content: flex-end; }
   .comment { padding: 8px 0; border-bottom: 1px solid var(--line); }
   .comment .who { font-size: 12px; line-height: 16px; color: var(--faint); margin-bottom: 2px; }
   .comment-form { margin-top: 8px; }
+  .view-title { font-size: 20px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; letter-spacing: -.01em; }
+  .view-meta { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .view-section { margin-top: 24px; }
+  .device { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 13px; padding-left: 16px; }
+  .device .fp { font-family: var(--mono); color: var(--muted); }
+  .warnings { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 20; padding: 12px 16px; border-radius: 12px;
+    background: #22161a; border: 1px solid var(--danger); color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
 
-  #ctxDialog { width: min(960px, calc(100vw - 32px)); }
-  #ctx { display: grid; grid-template-rows: auto 1fr; height: min(720px, calc(100vh - 160px)); overflow: hidden; }
-  .ctx-head { padding: 0 0 16px; border-bottom: 1px solid var(--line); }
-  .ctx-head h1 { font-size: 20px; line-height: 28px; font-weight: 500; margin: 0; }
-  .ctx-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin-top: 12px; font-size: 13px; }
-  .ctx-facts dt { color: var(--faint); }
-  .ctx-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-  .ctx-facts .mono { font-family: var(--mono); }
-  .ctx-size { display: flex; align-items: center; gap: 12px; }
-  .ctx-bar { flex: none; width: 160px; height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
-  .ctx-bar > div { height: 100%; border-radius: 4px; }
-  #ctxLog { overflow-y: auto; padding: 16px 0 0; }
-  .agent-card[data-ctx] { cursor: pointer; }
-  .agent-card[data-ctx]:hover { background: var(--raised); }
-
-  .ctx-tool summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-  .ctx-tool pre { font: 12px/18px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow-y: auto; }
-  .ctx-empty { color: var(--faint); padding: 32px; }
-  #ctxLog .mono { font-family: var(--mono); font-size: 13px; }
-
-  .agent-card {
-    display: flex; flex-direction: column; gap: 8px; min-width: 0;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px;
-  }
-  .agent-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .agent-card .agent-name { font-weight: 500; }
-  .agent-card .title { font-size: 13px; color: var(--muted); }
-  .agent-card .meta { font: 12px/16px var(--mono); color: var(--faint); }
-  .agent-card .btn { align-self: flex-start; margin-top: auto; }
-  .agent-empty { color: var(--faint); }
-
-  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 16px; padding: 24px; width: min(480px, calc(100vw - 32px)); overflow: visible; }
-  dialog[open] { animation: menu-in 220ms var(--ease); }
-  dialog::backdrop { background: rgba(0, 0, 0, .6); }
-  .dialog-title { font-size: 16px; line-height: 24px; font-weight: 500; margin-bottom: 8px; overflow-wrap: anywhere; }
-  .dialog-sub { font-size: 13px; color: var(--muted); margin: -4px 0 8px; overflow-wrap: anywhere; }
+  /* ---------- dialogs ---------- */
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 16px; padding: 24px; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow: auto; box-shadow: 0 24px 64px rgba(0, 0, 0, .5); }
+  dialog[open] { animation: dialog-in var(--t3) var(--ease); }
+  dialog::backdrop { background: rgba(3, 4, 8, .66); backdrop-filter: blur(2px); animation: fade var(--t2) var(--ease); }
+  .dialog-title { font-size: 18px; line-height: 26px; font-weight: 500; letter-spacing: -.01em; margin-bottom: 4px; overflow-wrap: anywhere; }
+  .dialog-sub { font-size: 13px; color: var(--muted); margin: 0 0 8px; overflow-wrap: anywhere; }
   .dialog-label { font-size: 13px; color: var(--muted); margin-top: 8px; }
   dialog form { display: grid; gap: 8px; }
   dialog input, dialog textarea { width: 100%; }
-  .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 16px; }
-  .jira-row { display: flex; gap: 8px; align-items: center; }
-  .jira-row .grow { flex: 1; min-width: 0; }
-  .jira-key { font-family: var(--mono); font-size: 13px; color: var(--muted); }
-  .jira-key a { color: inherit; }
-  .unread-mark { color: var(--accent); font-size: 12px; margin-left: auto; flex: none; }
-  #teamDialog { width: min(640px, calc(100vw - 32px)); }
-  .mrow { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 32px; align-items: center; gap: 12px; min-height: 44px; font-size: 14px; }
-  .mrow:not(:has(.avatar)) { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 36px; }
-  .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 500; }
-  .mname .faint { font-size: 12px; margin-left: 4px; }
+  .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; align-items: center; margin-top: 20px; }
+  .field-error { font-size: 13px; color: var(--danger-text); }
+  .field-error:empty { display: none; }
+  .optional { color: var(--faint); }
+  .doc-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #newTaskDocList { font-size: 12px; line-height: 18px; color: var(--faint); overflow-wrap: anywhere; }
+  details.more summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+  details.more summary::-webkit-details-marker { display: none; }
+  details.more summary .icon { transition: transform var(--t2) var(--ease); }
+  details.more[open] summary .icon { transform: rotate(90deg); }
+  details.more > div { display: grid; gap: 8px; margin-top: 8px; }
+  #teamDialog { width: min(600px, calc(100vw - 32px)); }
+  .mrow { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto 32px; align-items: center; gap: 12px; min-height: 48px; font-size: 14px; }
+  .mrow.inv { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 40px; }
+  .mname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mname .faint { font-size: 12px; margin-left: 6px; }
   .mcount { font-size: 12px; }
   .mmenu .menu-list { left: auto; right: 0; min-width: 160px; }
-  .icon-btn { width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
-  .icon-btn:hover, .menu.open .icon-btn { background: var(--raised); color: var(--text); }
-  .mdev { display: grid; grid-template-columns: minmax(0, 1fr) auto 120px; align-items: center; gap: 12px; min-height: 28px; margin-left: 40px; font-size: 13px; color: var(--muted); }
+  .mdev { display: grid; grid-template-columns: minmax(0, 1fr) auto 110px; align-items: center; gap: 12px; min-height: 28px; margin-left: 44px; font-size: 13px; color: var(--muted); }
   .mdev .fp { font: 12px var(--mono); color: var(--faint); }
   .mdev-end { display: flex; justify-content: flex-end; gap: 12px; font-size: 12px; }
-  .section-head .link-btn { margin-left: auto; font-size: 12px; }
   .mnote { font-size: 12px; line-height: 16px; color: var(--faint); margin: -4px 0 8px; }
   .mfoot { display: flex; gap: 16px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; }
-  .danger-text, .menu-list button.danger-text { color: var(--danger); }
-  .warnings { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 20; padding: 12px 16px; border-radius: 12px;
-    background: #2a1517; border: 1px solid var(--danger); color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
-  .device { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 13px; padding-left: 16px; }
-  .device .fp { font-family: var(--mono); color: var(--muted); }
-  .device .warn, .warn { color: var(--danger); }
-  .invite-link { font: 12px/18px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; overflow-wrap: anywhere; user-select: all; }
-  .gate { max-width: 480px; margin: 64px auto; padding: 0 16px; display: grid; gap: 12px; }
-  .gate h1 { font-size: 20px; line-height: 28px; font-weight: 500; margin: 0; }
+
+  #ctxDialog { width: min(960px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
+  #ctx { display: grid; grid-template-rows: auto 1fr; height: min(720px, calc(100dvh - 140px)); overflow: hidden; }
+  .ctx-head { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 14px; padding: 20px 24px 16px; border-bottom: 1px solid var(--line); }
+  .ctx-head .av { width: 40px; height: 40px; font-size: 18px; border-radius: 10px; }
+  .ctx-head h1 { font-size: 18px; line-height: 26px; font-weight: 500; margin: 0; overflow-wrap: anywhere; letter-spacing: -.01em; }
+  .ctx-who { font-size: 13px; color: var(--muted); }
+  .ctx-who .on { color: var(--accent-hi); }
+  .ctx-facts { grid-column: 2; display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 0; font-size: 13px; }
+  .ctx-facts dt { color: var(--faint); }
+  .ctx-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .ctx-size { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .ctx-bar { flex: none; width: 160px; height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+  .ctx-bar > div { height: 100%; border-radius: 3px; transition: width var(--t3) var(--ease); }
+  #ctxLog { overflow-y: auto; padding: 8px 0 16px; }
+  .cline { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 12px; padding: 6px 24px; }
+  .cline time { color: var(--faint); font-size: 12px; line-height: 22px; font-variant-numeric: tabular-nums; }
+  .cline .who { font-size: 13px; font-weight: 500; color: var(--hue, var(--muted)); }
+  .cline .act { color: var(--muted); font-size: 13px; line-height: 22px; }
+  .cline .act code { font-size: 12px; }
+  .ctx-tool summary { cursor: pointer; color: var(--danger-text); font-size: 13px; line-height: 22px; }
+  .ctx-tool pre { font: 12px/18px var(--mono); background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow-y: auto; }
+  .ctx-empty { color: var(--faint); padding: 32px 24px; }
+  #ctxDialog .dialog-buttons { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line); }
+
+  .gate { margin: auto; width: min(420px, calc(100vw - 32px)); padding: 32px; display: grid; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; animation: rise 480ms var(--ease) both; }
+  .gate .brand { margin-bottom: 8px; }
+  .gate h1 { font-size: 22px; line-height: 30px; font-weight: 500; letter-spacing: -.02em; margin: 4px 0 0; }
+  .gate p { margin: 0; color: var(--muted); }
+  .gate .note { font-size: 13px; color: var(--faint); }
+  .gate input { flex: 1; }
+
+  /* skeleton while the first state loads */
+  .skel { display: block; height: 12px; border-radius: 6px; background: var(--raised); animation: breathe 1.6s var(--ease-io) infinite; }
+  .skel-row { display: grid; gap: 8px; padding: 12px; }
+
+  /* ---------- motion ---------- */
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+  @keyframes msg-in { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes msg-in-mine { from { opacity: 0; transform: translateY(12px) scale(.99); } }
+  @keyframes pop { 0% { transform: scale(.4); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+  @keyframes ring { 0% { transform: scale(.85); opacity: .9; } 70%, 100% { transform: scale(1.6); opacity: 0; } }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+  @keyframes breathe { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(-10px) scale(.96); } }
+  @keyframes toast-out { to { opacity: 0; transform: translateY(-6px); } }
+  @keyframes fly { 0% { transform: none; } 45% { transform: translate(6px, -6px); opacity: 0; } 46% { transform: translate(-6px, 6px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  @keyframes travel { 0% { transform: translateX(0); opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { transform: translateX(132px); opacity: 0; } }
+  @keyframes drawer-in { from { transform: translateX(100%); } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+    .av.working::after, .live-dot::after { display: none; }
+  }
+
+  /* ---------- smaller screens: the people rail becomes a drawer, then the list and the chat take turns ---------- */
+  @media (max-width: 1180px) {
+    #chatsView { grid-template-columns: 272px minmax(0, 1fr); }
+    #rail { position: fixed; top: 0; right: 0; bottom: 0; z-index: 30; width: min(340px, 92vw); border-left: 1px solid var(--line-strong); box-shadow: -24px 0 64px rgba(0, 0, 0, .5); transform: translateX(100%); visibility: hidden; transition: transform var(--t3) var(--ease), visibility 0s var(--t3); }
+    body.rail-open #rail { transform: none; visibility: visible; transition: transform var(--t3) var(--ease); }
+    body.rail-open #scrim { display: block; position: fixed; inset: 0; z-index: 29; background: rgba(3, 4, 8, .5); animation: fade var(--t2) var(--ease); }
+    .rail-close { display: inline-flex; }
+  }
+  @media (max-width: 860px) {
+    #chatsView { grid-template-columns: minmax(0, 1fr); }
+    body.has-task #list { display: none; }
+    body:not(.has-task):not(.no-tasks) #view { display: none; }
+    body.no-tasks #list { display: none; }
+    #list { border-right: 0; padding: 12px; }
+    .back { display: inline-flex; }
+    .composer-hint { display: none; }
+    .new-task kbd, .hero kbd { display: none; }
+    .composer-row { justify-content: space-between; }
+    .me-chip .me-name { display: none; }
+    #tasksView { grid-template-columns: 1fr; }
+    #cards { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
+    header { padding: 0 12px 0 16px; }
+    .msg, .think, .day-divider, .unread-divider { padding-left: 16px; padding-right: 16px; }
+    #view { --pad: 16px; }
+    .chat-head .invite-btn { display: none; }
+    #ctx { height: calc(100dvh - 120px); }
+    .cline { grid-template-columns: 40px minmax(0, 1fr); padding: 6px 16px; }
+    .ctx-head { padding: 16px; }
+    dialog { padding: 20px; }
+    .mdev { margin-left: 0; grid-template-columns: minmax(0, 1fr) auto; }
+    .mdev .mdev-end { grid-column: span 2; justify-content: flex-start; }
+  }
 </style>
 </head>
-<body>
+<body class="v-chats">
 <header>
-  <span class="brand">collab</span>
+  <a class="brand" href="/" aria-label="collab"><span class="brand-mark">›</span>collab</a>
   <nav id="nav"><a href="#" data-view="chats">Chats</a><a href="#" data-view="tasks">Tasks</a></nav>
-  <span id="error"></span>
-  <span id="me"></span>
-  <button class="btn small" type="button" id="teamOpen">Team</button>
-  <button class="btn small" type="button" id="jiraOpen">Jira</button>
+  <span id="conn" hidden>Reconnecting</span>
+  <span class="grow"></span>
+  <button class="btn small" type="button" id="teamOpen" hidden>Team</button>
+  <button class="btn small" type="button" id="jiraOpen" hidden>Jira</button>
   <div id="bell" class="menu">
-    <button class="bell-btn menu-btn" type="button" title="Notifications"><svg class="icon" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><span class="count-bubble bell-count" hidden></span></button>
+    <button class="bell-btn menu-btn" type="button" title="Notifications" aria-label="Notifications"><svg class="icon" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><span class="count-bubble bell-count" hidden></span></button>
     <div class="menu-list notif-list" id="notifList"></div>
   </div>
+  <span id="me" class="me-chip"></span>
 </header>
+<div id="offline" hidden></div>
 
 <div id="warnings" class="warnings" hidden></div>
 
 <div id="chatsView" class="view">
-  <div id="list" class="col"></div>
-  <div id="view">
+  <nav id="list" class="col" aria-label="Tasks">
+    <div class="skel-row"><span class="skel" style="width:70%"></span><span class="skel" style="width:45%"></span></div>
+    <div class="skel-row"><span class="skel" style="width:60%"></span><span class="skel" style="width:50%"></span></div>
+    <div class="skel-row"><span class="skel" style="width:75%"></span><span class="skel" style="width:35%"></span></div>
+  </nav>
+  <section id="view">
     <div class="chat-head" id="chatHead"></div>
     <div id="taskInfo"></div>
-    <div id="chat" class="col"></div>
+    <div id="chat" class="col" aria-live="polite"></div>
     <div id="bar"></div>
-  </div>
-  <aside class="col">
+    <div id="hero" hidden></div>
+    <button id="jump" type="button" hidden>New messages <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg></button>
+  </section>
+  <aside id="rail" class="col" aria-label="People and their agents">
     <div id="sideBlock" data-tab="files" hidden>
       <nav id="sideTabs"><button type="button" data-tab="files">Files</button><button type="button" data-tab="comments">Comments</button><button type="button" data-tab="agents">Contexts</button></nav>
       <div class="side-pane" data-pane="files">
@@ -387,11 +592,12 @@
         <form id="chatCommentForm" class="edit-area"><textarea id="chatComment" rows="2" placeholder="Comment in Jira"></textarea>
           <div class="buttons"><button class="btn primary" id="chatCommentPost">Comment</button></div></form>
       </div>
-      <div class="side-pane" data-pane="agents">
+      <div class="side-pane" data-pane="agents" style="padding:0">
         <div id="chatAgents"></div>
       </div>
     </div>
   </aside>
+  <div id="scrim"></div>
 </div>
 
 <div id="tasksView" class="view">
@@ -399,11 +605,11 @@
   <div id="task"></div>
 </div>
 
-
+<div id="toasts" aria-live="polite"></div>
 
 <dialog id="ctxDialog">
   <div id="ctx"></div>
-  <div class="dialog-buttons"><button class="btn" type="button" id="ctxRemove" hidden>Remove from task</button><button class="btn" type="button" id="ctxRename" hidden>Rename</button><button class="btn" type="button" id="ctxClose">Close</button></div>
+  <div class="dialog-buttons"><button class="btn ghost" type="button" id="ctxRemove" hidden>Remove from task</button><button class="btn" type="button" id="ctxRename" hidden>Rename</button><span class="grow"></span><button class="btn" type="button" id="ctxClose">Close</button></div>
 </dialog>
 
 <input type="file" id="fileInput" multiple hidden>
@@ -429,31 +635,35 @@
 
 <dialog id="teamDialog">
   <div id="teamBody"></div>
-  <div class="dialog-buttons"><span id="teamError" class="warn" style="margin-right:auto"></span><button class="btn" type="button" id="teamClose">Close</button></div>
+  <div class="dialog-buttons"><span id="teamError" class="field-error grow" data-error></span><button class="btn" type="button" id="teamClose">Close</button></div>
 </dialog>
 
 <dialog id="newTaskDialog">
   <form method="dialog" id="newTaskForm">
     <div class="dialog-title">New task</div>
-    <div class="dialog-sub">Only you are in it until you invite others with a link from its Members.</div>
+    <div class="dialog-sub">A shared space for the work: your teammates, their Claude conversations and one chat. You invite people next.</div>
     <div class="dialog-label">Name</div>
-    <input id="newTaskName" required autocomplete="off">
-    <div class="dialog-label">Description</div>
-    <textarea id="newTaskDescription" rows="4"></textarea>
-    <div class="dialog-label">GitHub repository <span class="faint">(optional)</span></div>
-    <input id="newTaskRepo" placeholder="https://github.com/owner/name" autocomplete="off">
-    <div class="dialog-label">Documents <span class="faint">(optional: specs and notes as text, PDF, Word, Excel, PowerPoint or images; Ask AI reads them)</span></div>
-    <div class="row" style="gap:8px">
-      <button class="btn small" type="button" id="newTaskAddFiles">Add files</button>
-      <button class="btn small" type="button" id="newTaskAddFolder">Add folder</button>
-      <input id="newTaskDocs" type="file" multiple hidden>
-      <input id="newTaskFolder" type="file" webkitdirectory multiple hidden>
-    </div>
-    <div id="newTaskDocList" class="faint" style="font-size:12px"></div>
-    <div id="newTaskError" class="warn" style="font-size:13px"></div>
+    <input id="newTaskName" required autocomplete="off" placeholder="e.g. Login redirect fix">
+    <div class="dialog-label">What is it about? <span class="optional">Optional</span></div>
+    <textarea id="newTaskDescription" rows="3" placeholder="A few lines. Ask AI reads them."></textarea>
+    <details class="more" id="newTaskMore">
+      <summary><svg class="icon" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>Repository and documents</summary>
+      <div>
+        <input id="newTaskRepo" placeholder="GitHub repository, e.g. https://github.com/owner/name" autocomplete="off">
+        <div class="doc-pick">
+          <button class="btn small" type="button" id="newTaskAddFiles">Add files</button>
+          <button class="btn small" type="button" id="newTaskAddFolder">Add folder</button>
+          <span class="faint" style="font-size:12px">Specs, notes, PDFs, Office files or images</span>
+          <input id="newTaskDocs" type="file" multiple hidden>
+          <input id="newTaskFolder" type="file" webkitdirectory multiple hidden>
+        </div>
+        <div id="newTaskDocList"></div>
+      </div>
+    </details>
+    <div id="newTaskError" class="field-error" data-error></div>
     <div class="dialog-buttons">
-      <button class="btn" type="button" data-close-dialog>Cancel</button>
-      <button class="btn primary" type="submit" value="create">Create task</button>
+      <button class="btn ghost" type="button" data-close-dialog>Cancel</button>
+      <button class="btn primary" type="submit" value="create" id="newTaskCreate">Create task</button>
     </div>
   </form>
 </dialog>
@@ -464,7 +674,7 @@
     <div class="dialog-sub">Teammates see this name. In Claude Code, /rename does the same.</div>
     <input id="renameInput" maxlength="80" autocomplete="off">
     <div class="dialog-buttons">
-      <button class="btn" value="cancel">Cancel</button>
+      <button class="btn ghost" value="cancel">Cancel</button>
       <button class="btn primary" value="ok">Rename</button>
     </div>
   </form>
@@ -475,7 +685,7 @@
     <div class="dialog-title" id="confirmTitle"></div>
     <div class="dialog-sub" id="confirmText"></div>
     <div class="dialog-buttons">
-      <button class="btn" value="cancel">Cancel</button>
+      <button class="btn ghost" value="cancel">Cancel</button>
       <button class="btn primary" value="ok" id="confirmOk"></button>
     </div>
   </form>
@@ -483,10 +693,11 @@
 
 <script>
 const params = new URLSearchParams(location.search);
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 let me = null;
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const time = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const dayKey = (t) => new Date(t * 1000).toDateString();
@@ -496,18 +707,68 @@ function dayLabel(t) {
   if (d.toDateString() === new Date(now - 864e5).toDateString()) return 'Yesterday';
   return d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
 }
-const md = (s) => (window.marked && window.DOMPurify)
-  ? DOMPurify.sanitize(marked.parse(String(s ?? '')))
-  : `<div class="line-text">${esc(s)}</div>`;
+// a list's time: today a clock time, this week a weekday, then a date
+function shortWhen(t) {
+  const d = new Date(t * 1000), now = new Date();
+  if (d.toDateString() === now.toDateString()) return time(t);
+  if (now - d < 6 * 864e5) return d.toLocaleDateString([], { weekday: 'short' });
+  return day(t);
+}
+function ago(t) {
+  const s = Date.now() / 1000 - t;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 2 * 86400) return 'yesterday';
+  return day(t);
+}
+if (window.DOMPurify) DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'A') { node.setAttribute('target', '_blank'); node.setAttribute('rel', 'noopener noreferrer'); }
+});
+const mdCache = new Map();
+function md(s) {
+  s = String(s ?? '');
+  if (!(window.marked && window.DOMPurify)) return `<div class="text">${esc(s)}</div>`;
+  let out = mdCache.get(s);
+  if (out === undefined) {
+    out = DOMPurify.sanitize(marked.parse(s));
+    if (mdCache.size > 500) mdCache.clear();
+    mdCache.set(s, out);
+  }
+  return out;
+}
+const linkify = (html) => html.replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+const plain = (s) => String(s ?? '').replace(/```[\s\S]*?```/g, ' ').replace(/[`*_#>]+/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim();
 
 const ICONS = {
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  right: '<path d="m9 18 6-6-6-6"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  send: '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   folderOpen: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
   file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  repo: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  people: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
 };
-const icon = (name) => `<svg class="icon" viewBox="0 0 24 24">${ICONS[name]}</svg>`;
+const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 const keys = (...k) => `<span class="keys">${k.map((x) => `<kbd>${x}</kbd>`).join('')}</span>`;
+
+// identity: every person has one colour, kept by their agents; picked from their id so it is the same on every laptop
+const HUES = ['#7fb0e8', '#8cc7a1', '#e0ae6b', '#e58f86', '#c3a6e3', '#d6c26a', '#e39ac0', '#7cc3d6'];
+function hueOf(id) {
+  let h = 0;
+  for (const c of String(id ?? '')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return HUES[h % HUES.length];
+}
+const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+const firstName = (id) => uname(id).split(/\s+/)[0];
+const avatar = (id, size = '', cls = '') => `<span class="av ${size} ${cls}" style="--hue:${hueOf(id)}" title="${esc(uname(id))}">${esc(initials(uname(id)))}</span>`;
+const agentAvatar = (id, size = '', cls = '') => `<span class="av agent ${size} ${cls}" style="--hue:${hueOf(id)}" aria-hidden="true">${esc(initials(uname(id)).slice(0, 1))}</span>`;
 
 const picker = (id, options, value) => `<div class="menu picker" id="${id}" data-value="${esc(value)}">
     <button type="button" class="menu-btn"><span>${esc(options.find(([v]) => v === value)?.[1] ?? '')}</span>${icon('chevron')}</button>
@@ -522,6 +783,67 @@ document.addEventListener('click', (e) => {
   p.querySelectorAll('[data-pick]').forEach((o) => o.classList.toggle('current', o === option));
   p.dispatchEvent(new CustomEvent('pick', { bubbles: true }));
 });
+
+// ---------- toasts ----------
+function toast(html, { kind = '', ms = 3600 } = {}) {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  el.innerHTML = html;
+  $('toasts').append(el);
+  while ($('toasts').children.length > 3) $('toasts').firstElementChild.remove();
+  const close = () => { el.classList.add('out'); setTimeout(() => el.remove(), 220); };
+  el.onclick = close;
+  setTimeout(close, ms);
+}
+let lastError = '';
+function showError(msg) {
+  lastError = msg;
+  if (!msg) return;
+  // inside an open dialog or the sign-in card the error shows in place; elsewhere as a toast
+  const inline = [...document.querySelectorAll('dialog[open] [data-error]')].at(-1) || $('gateError');
+  if (inline) inline.textContent = msg;
+  else toast(esc(msg), { kind: 'error', ms: 6000 });
+}
+
+// ---------- keyed DOM patching: only changed blocks are replaced, new ones animate in ----------
+const htmlOf = new WeakMap();
+const tpl = document.createElement('template');
+function setHTML(el, html) {
+  if (htmlOf.get(el) === html) return false;
+  htmlOf.set(el, html);
+  el.innerHTML = html;
+  return true;
+}
+function patch(box, blocks, { animate = false, quiet = null } = {}) {
+  const old = new Map();
+  for (const el of box.children) if (el.dataset.k) old.set(el.dataset.k, el);
+  const added = [];
+  let prev = null;
+  for (const b of blocks) {
+    let el = old.get(b.k);
+    if (!el || htmlOf.get(el) !== b.html) {
+      tpl.innerHTML = b.html.trim();
+      const fresh = tpl.content.firstElementChild;
+      fresh.dataset.k = b.k;
+      htmlOf.set(fresh, b.html);
+      if (!el && animate && !quiet?.has(b.k)) {
+        fresh.classList.add('enter');
+        fresh.addEventListener('animationend', () => fresh.classList.remove('enter'), { once: true });
+        added.push(fresh);
+      }
+      if (el) el.replaceWith(fresh);
+      el = fresh;
+    }
+    old.delete(b.k);
+    const want = prev ? prev.nextElementSibling : box.firstElementChild;
+    if (want !== el) box.insertBefore(el, want);
+    prev = el;
+  }
+  for (const el of old.values()) el.remove();
+  for (const el of [...box.children]) if (!el.dataset.k) el.remove();
+  return added;
+}
 
 function confirmAction(title, text, ok) {
   $('confirmTitle').textContent = title;
@@ -550,12 +872,22 @@ let selected = null;
 let openTask = null;
 const typed = {};
 
-async function post(route, body) {
-  const r = await fetch(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await r.json();
-  $('error').textContent = r.ok ? '' : (typeof data.detail === 'string' ? data.detail : `request failed (${r.status})`);
-  return r.ok ? data : null;
+// one request helper: a stopped gateway, an error the server gives, or nothing
+async function local(route, body, method = 'POST') {
+  let r, data = {};
+  try {
+    r = await fetch(route, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    data = await r.json().catch(() => ({}));
+  } catch {
+    r = null;  // the gateway stopped, or restarted on another port
+  }
+  if (!r) setConn('down');
+  const error = !r ? `collab is not running on this laptop: run ${state?.cli ?? 'collab'} ui to open it again`
+    : r.ok ? '' : (typeof data.detail === 'string' ? data.detail : `request failed (${r.status})`);
+  showError(error);
+  return r?.ok ? data : null;
 }
+const post = (route, body) => local(route, body);
 
 const agent = (id) => state.sessions[id];
 const agentName = (id) => agent(id)?.name ?? 'removed context';
@@ -565,40 +897,110 @@ let showArchived = false;
 const visible = (t) => showArchived || !t.archived;
 const myChats = () => state.tasks.filter((t) => t.members.includes(me) && visible(t));
 const selectedChat = () => myChats().find((t) => t.id === selected);
-const uname = (id) => state.users[id]?.name ?? id;
+const uname = (id) => state?.users[id]?.name ?? id ?? '';
 const seen = (id) => (state.seen ?? []).includes(id);
 const markSeen = (ids) => ids.length && post('/api/seen', { ids });
 const unreadIn = (t) => t.chat.unread;
 const lastAt = (t) => t.chat.entries.at(-1)?.at ?? t.createdAt;
 const paused = (t) => t.jira?.done || t.archived;
 const jiraKey = (t) => (t.jira ? `<span class="jira-key"><a href="${esc(t.jira.url)}" target="_blank">${esc(t.jira.key)}</a> · ${esc(t.jira.status ?? '')}${t.archived ? ' · archived' : ''}${paused(t) ? ' · publishing paused' : ''}</span>` : '');
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const othersIn = (t) => t.members.filter((u) => u !== me);
+const names = (ids) => {
+  const n = ids.map(firstName);
+  return n.length <= 2 ? n.join(' and ') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`;
+};
 
-const nameClass = (e) => (e.by === me ? (e.ai ? 'c-my-agent' : 'c-me') : (e.ai ? 'c-their-agent' : 'c-them'));
-const entryName = (e) => (e.ai ? `${uname(e.by)}'s AI` : uname(e.by));
+// ---------- live activity: an agent is working while its conversation is open and its context changed in the last 2 minutes ----------
+const WORKING_MS = 120000;
+const activity = {};  // session id -> ms of the last context event seen here
+const tails = {};     // session id -> { chunks, generation, line, busy, again }
+function lastActive(s) { return Math.max(activity[s.id] ?? 0, (s.context?.updatedAt ?? 0) * 1000); }
+const working = (s) => Boolean(s?.live && Date.now() - lastActive(s) < WORKING_MS);
+const workingIn = (t, others = false) => t.agents.map(agent).filter((s) => s && working(s) && (!others || s.owner !== me));
 
-const newTaskButton = () => (lite ? `<button class="new-task" type="button" data-new-task title="New task"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>New task</button>` : '');
+// what a context's newest lines say it is doing, in a few words
+const base = (p) => String(p).split('/').filter(Boolean).at(-1) || p;
+function describe(r) {
+  const text = String(r.text ?? '');
+  if (r.role === 'edit') return `Edited ${base(text)}`;
+  if (r.role === 'tool') {
+    let m = text.match(/^ran `([^`]*)`(?: \((.+)\))?$/);
+    if (m) return m[2] ? m[2][0].toUpperCase() + m[2].slice(1) : `Ran ${m[1]}`;
+    if ((m = text.match(/^read (.+)$/))) return `Reading ${base(m[1])}`;
+    if ((m = text.match(/^searched (.+?)(?: in .+)?$/))) return `Searching for ${m[1]}`;
+    if (text.startsWith('fetched ')) return 'Reading a web page';
+    return text;
+  }
+  if (r.role === 'agent') return plain(text).split(/(?<=[.!?])\s/)[0].slice(0, 120);
+  if (r.role === 'developer') return `Asked: ${plain(text).slice(0, 100)}`;
+  if (r.role === 'error') return text.split('\n')[0];
+  return '';
+}
+async function fetchTail(sid) {
+  const s = agent(sid);
+  if (!s?.context) return;
+  const k = tails[sid] ??= {};
+  if (k.busy) { k.again = true; return; }
+  k.busy = true;
+  const since = k.chunks == null || k.generation !== s.context.generation ? Math.max(0, s.context.chunks - 1) : Math.max(0, k.chunks - 1);
+  try {
+    const r = await fetch(`/api/sessions/${encodeURIComponent(sid)}/context?${new URLSearchParams({ since, tail: 1 })}`);
+    if (r.ok) {
+      const info = await r.json();
+      const rows = String(info.data ?? '').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+      const line = rows.map(describe).filter(Boolean).at(-1);
+      if (line) k.line = line;
+      k.chunks = info.chunks;
+      k.generation = info.generation;
+    }
+  } catch { /* the line stays as it was */ }
+  k.busy = false;
+  if (k.again) { k.again = false; fetchTail(sid); } else if (state) renderRail(selectedChat());
+}
+function statusOf(s) {
+  if (!s) return { text: '', on: false };
+  if (working(s)) return { text: tails[s.id]?.line || 'Working now', on: true };
+  const when = lastActive(s) / 1000;
+  if (s.live) return { text: when ? `Open · last update ${ago(when)}` : 'Open', on: false };
+  return { text: when ? `Closed · ${ago(when)}` : 'Closed', on: false };
+}
+
+// ---------- task list ----------
+const newTaskButton = () => (lite ? `<button class="new-task" type="button" data-new-task title="New task">${icon('plus')}<span class="grow">New task</span><kbd>N</kbd></button>` : '');
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new-task]')) openNewTask(); });
-
 const memberNames = (t) => [...t.members].sort((a, b) => (b === me) - (a === me)).map((u) => esc(uname(u))).join(', ');
+
+function preview(t) {
+  const p = (pending[t.id] ?? []).at(-1);
+  const e = t.chat.entries.at(-1);
+  if (p && (!e || p.at >= e.at)) return `${esc(firstName(me))}: ${esc(plain(p.text))}`;
+  if (!e) return othersIn(t).length ? 'No messages yet' : 'Just you so far';
+  const who = e.ai ? `${firstName(e.by)}'s AI` : firstName(e.by);
+  if (e.ask && e.status === 'requested') return `${esc(firstName(e.by))} asked AI…`;
+  return `${esc(who)}: ${esc(plain(e.text))}`;
+}
 
 function renderList() {
   const chats = myChats().sort((a, b) => lastAt(b) - lastAt(a));
-  $('list').innerHTML = newTaskButton() + (chats.map((t) => {
+  const rows = chats.map((t) => {
     const unread = unreadIn(t);
-    return `<button class="pair${t.id === selected ? ' selected' : ''}${unread ? ' new' : ''}" data-id="${t.id}">
-        <div class="pair-top"><span class="pair-name ellipsis">${esc(t.name)}</span>${unread ? `<span class="unread-mark">${unread}</span>` : ''}</div>
-        <div class="pair-sub"><span class="ellipsis">${t.jira ? `${esc(t.jira.key)} · ` : ''}${memberNames(t)}</span></div>
-      </button>`;
-  }).join('') || `<div class="agent-empty" style="padding:8px">${lite ? 'No tasks yet. Create one with the + button, or join one with an invite link.' : 'No tasks yet. Tasks come from the team\'s Jira tickets.'}</div>`);
+    const live = workingIn(t, true).length;
+    return { k: t.id, html: `<button class="pair${t.id === selected ? ' selected' : ''}${unread ? ' unread' : ''}" data-id="${t.id}">
+        <div class="pair-top"><span class="pair-name ellipsis">${esc(t.name)}</span>${live ? '<span class="live-dot" title="A teammate\'s agent is working"></span>' : ''}<span class="pair-time">${shortWhen(lastAt(t))}</span></div>
+        <div class="pair-sub"><span class="grow">${t.jira ? `${esc(t.jira.key)} · ` : ''}${lite ? preview(t) : memberNames(t)}</span>${unread ? `<span class="badge">${unread > 99 ? '99+' : unread}</span>` : ''}</div>
+      </button>` };
+  });
+  const blocks = [];
+  if (lite) blocks.push({ k: 'new', html: newTaskButton() });
+  blocks.push(...rows);
+  if (!rows.length) blocks.push({ k: 'empty', html: `<div class="list-empty">${lite ? 'No tasks yet.' : 'No tasks yet. Tasks come from the team\'s Jira tickets.'}</div>` });
+  patch($('list'), blocks, { animate: listReady });
+  listReady = true;
 }
+let listReady = false;
 
-function line(t, name, body, { cls = '', sub = '', system = false } = {}) {
-  return `<div class="line${system ? ' system' : ''}">
-      <div class="line-time">${t ? time(t) : ''}</div>
-      <div>${name ? `<div class="line-name ${cls}">${esc(name)}${sub ? `<span class="line-sub">${esc(sub)}</span>` : ''}</div>` : ''}${body}</div>
-    </div>`;
-}
-
+// ---------- chat ----------
 const earlier = {};
 function chatEntries(t) {
   const e = earlier[t.id], { offset, entries } = t.chat;
@@ -609,18 +1011,17 @@ async function showEarlier(id) {
   const t = task(id);
   const shown = t && chatEntries(t);
   if (!shown?.offset) return;
-  const r = await fetch(`/api/tasks/${encodeURIComponent(id)}/chat?before=${shown.offset}`);
-  const page = await r.json().catch(() => ({}));
-  if (!r.ok) { $('error').textContent = typeof page.detail === 'string' ? page.detail : `request failed (${r.status})`; return; }
+  let r, page = {};
+  try {
+    r = await fetch(`/api/tasks/${encodeURIComponent(id)}/chat?before=${shown.offset}`);
+    page = await r.json().catch(() => ({}));
+  } catch { setConn('down'); return; }
+  if (!r.ok) { showError(typeof page.detail === 'string' ? page.detail : `request failed (${r.status})`); return; }
   earlier[id] = { offset: page.offset, entries: page.entries.concat(shown.entries) };
   const chat = $('chat'), fromBottom = chat.scrollHeight - chat.scrollTop;
   render();
   chat.scrollTop = chat.scrollHeight - fromBottom;
 }
-$('chat').addEventListener('click', (e) => {
-  const id = e.target.closest('[data-earlier]')?.dataset.earlier;
-  if (id) showEarlier(id);
-});
 
 let divider = { chat: null, at: 0, count: 0, consumed: false };
 const fromOthers = (e) => e.by !== me || e.ai;
@@ -633,137 +1034,437 @@ function updateDivider(t) {
     : shown.entries.filter((e, i) => shown.offset + i >= divider.at && fromOthers(e)).length;
 }
 
-const ASK_STATUS = { requested: 'starting…', running: 'answering…', failed: 'failed' };
+// messages sent from here show at once; they are replaced by the real entry when it arrives
+const pending = {};   // task id -> [{ lid, text, ask, at, id, failed }]
+const quiet = new Set();  // keys that must not animate in: the real entry of a message already shown
+let lid = 0;
 
-function renderChat(t) {
-  updateDivider(t);
-  const { offset, entries } = chatEntries(t);
-  const firstUnread = divider.count ? entries.findIndex((e, i) => offset + i >= divider.at && fromOthers(e)) : -1;
-  let html = offset ? `<div class="earlier"><button class="btn small" type="button" data-earlier="${t.id}">Show earlier messages (${offset})</button></div>` : '';
-  let lastDay = null;
-  for (const [i, e] of entries.entries()) {
-    if (e.at && dayKey(e.at) !== lastDay) { lastDay = dayKey(e.at); html += `<div class="day-divider">${dayLabel(e.at)}</div>`; }
-    if (i === firstUnread) html += `<div class="unread-divider">${divider.count} unread ${divider.count === 1 ? 'message' : 'messages'}</div>`;
-    let sub = e.ask ? `for ${esc(uname(e.by))}'s AI` : '';
-    if (e.ask && ASK_STATUS[e.status]) sub += ` · ${ASK_STATUS[e.status]}${e.status === 'failed' && e.error ? `: ${e.error}` : ''}`;
-    const body = e.ai ? `<div class="md">${md(e.text)}</div>` : `<div class="line-text">${esc(e.text)}</div>`;
-    html += line(e.at, entryName(e), body, { cls: nameClass(e), sub });
+const continues = (p, e) => p && !p.ask && !e.ask && !e.answers && p.by === e.by && Boolean(p.ai) === Boolean(e.ai) && e.at - p.at < 300;
+
+function messageHtml(e, { cont = false, cls = '', note = '', after = null, t = null } = {}) {
+  const name = e.ai ? `${firstName(e.by)}'s AI` : uname(e.by);
+  const mine = e.by === me && !e.ai;
+  const tag = e.ask ? '<span class="tag">Ask AI</span>' : '';
+  let body = e.ai ? `<div class="md">${md(e.text)}</div>` : `<div class="text">${linkify(esc(e.text))}</div>`;
+  if (e.ai && e.answers) {
+    const q = t && after?.id !== e.answers ? chatEntries(t).entries.find((x) => x.id === e.answers) : null;
+    body = `<div class="answer">${q ? `<span class="re">Re: ${esc(plain(q.text))}</span>` : ''}${body}</div>`;
   }
-  return entries.length ? html : '<div class="ctx-empty">No messages yet. Ask AI to have a fresh Claude on your machine answer from all the contexts in this task.</div>';
+  let fail = '';
+  if (e.ask && e.status === 'failed') fail = `<div class="msg-fail">Ask AI could not answer${e.error ? `: ${esc(e.error)}` : ''}<button class="link-btn" type="button" data-ask-again="${esc(e.id)}">Ask again</button></div>`;
+  const head = cont ? '' : `<div class="msg-head"><span class="msg-name">${esc(name)}</span><time datetime="${new Date(e.at * 1000).toISOString()}" title="${esc(dayLabel(e.at))}">${note || time(e.at)}</time>${tag}</div>`;
+  return `<div class="msg${cont ? ' cont' : ''}${e.ai ? ' ai' : ''}${mine ? ' mine' : ''} ${cls}" style="--hue:${hueOf(e.by)}">
+      <div class="msg-gutter">${cont ? `<time class="msg-hover-time">${time(e.at)}</time>` : (e.ai ? agentAvatar(e.by) : avatar(e.by))}</div>
+      <div class="msg-main">${head}${body}${fail}</div></div>`;
 }
 
-let lastTarget = 'send';
+// what Ask AI reads, named: every context in the task, its documents, and the chat
+function sources(t) {
+  const out = t.agents.map(agent).filter(Boolean).map((s) => `${firstName(s.owner)}'s “${s.name}”`);
+  for (const d of t.docs ?? []) out.push(base(d.name));
+  if (t.repo) out.push(t.repo);
+  out.push('this chat');
+  return out;
+}
+const ASK_STALE_S = 600;
+function thinkingHtml(t, e) {
+  const stale = Date.now() / 1000 - e.at > ASK_STALE_S && !(e.by === me && e.device === state.device);
+  const who = `${firstName(e.by)}'s AI`;
+  if (stale) {
+    return `<div class="think"><div class="msg-gutter">${agentAvatar(e.by, '', 'off')}</div>
+      <div class="think-main"><span class="think-text">${esc(who)} answers when ${esc(firstName(e.by))}'s laptop is back online</span></div></div>`;
+  }
+  return `<div class="think" data-think="${esc(t.id)}" data-since="${e.at}" role="status">
+      <div class="msg-gutter">${agentAvatar(e.by, '', 'working')}</div>
+      <div class="think-main"><span class="dots"><i></i><i></i><i></i></span><span class="think-text">${esc(who)} is reading <b>${esc(sources(t)[0])}</b></span><span class="think-time"></span></div></div>`;
+}
+// the thinking line walks through what it reads, and counts the seconds
+function tickThinking() {
+  for (const el of document.querySelectorAll('[data-think]')) {
+    const t = task(el.dataset.think);
+    if (!t) continue;
+    const secs = Math.max(0, Math.floor(Date.now() / 1000 - Number(el.dataset.since)));
+    const list = sources(t);
+    const text = el.querySelector('.think-text');
+    const step = Math.floor(secs / 2);
+    const label = step >= list.length * 2 ? 'is writing the answer' : `is reading <b>${esc(list[step % list.length])}</b>`;
+    const html = `${esc(text.textContent.split(' is ')[0])} ${label}`;
+    if (htmlOf.get(text) !== html) {
+      htmlOf.set(text, html);
+      text.classList.add('swap');
+      setTimeout(() => { text.innerHTML = html; text.classList.remove('swap'); }, 140);
+    }
+    el.querySelector('.think-time').textContent = secs >= 3 ? `${secs}s` : '';
+  }
+}
 
+function emptyChatHtml(t) {
+  const others = othersIn(t);
+  if (!others.length) {
+    return `<div class="chat-empty">
+        ${heroArt(true)}
+        <h2>Just you so far</h2>
+        <p>Invite a teammate. Their Claude conversations show up here as they work, and Ask AI can answer from both of you.</p>
+        <button class="btn primary lg" type="button" data-invite>${icon('link')}Invite a teammate</button></div>`;
+  }
+  return `<div class="chat-empty">
+      <h2>Start the conversation</h2>
+      <p>Write to ${esc(names(others))}, or switch to Ask AI: a fresh Claude reads everyone's work and answers here.</p></div>`;
+}
+
+function chatBlocks(t) {
+  updateDivider(t);
+  const { offset, entries } = chatEntries(t);
+  const blocks = [];
+  if (offset) blocks.push({ k: 'earlier', html: `<div class="earlier"><button class="btn small ghost" type="button" data-earlier="${t.id}">Show earlier messages</button></div>` });
+  const firstUnread = divider.count ? entries.findIndex((e, i) => offset + i >= divider.at && fromOthers(e)) : -1;
+  let lastDay = null, prev = null;
+  for (const [i, e] of entries.entries()) {
+    if (e.at && dayKey(e.at) !== lastDay) { lastDay = dayKey(e.at); blocks.push({ k: `day:${lastDay}`, html: `<div class="day-divider">${dayLabel(e.at)}</div>` }); prev = null; }
+    if (i === firstUnread) { blocks.push({ k: 'unread', html: `<div class="unread-divider">${divider.count} new</div>` }); prev = null; }
+    blocks.push({ k: e.id, html: messageHtml(e, { cont: continues(prev, e), after: prev, t }) });
+    if (e.ask && e.status === 'requested') blocks.push({ k: `think:${e.id}`, html: thinkingHtml(t, e) });
+    prev = e;
+  }
+  const ids = new Set(entries.map((e) => e.id));
+  pending[t.id] = (pending[t.id] ?? []).filter((p) => !(p.id && ids.has(p.id)));
+  for (const p of pending[t.id]) {
+    const e = { id: `p${p.lid}`, by: me, ai: false, ask: p.ask, text: p.text, at: p.at };
+    const note = p.failed ? 'Not sent' : 'Sending';
+    let html = messageHtml(e, { cont: !p.failed && continues(prev, e), cls: p.failed ? 'failed' : 'pending', note });
+    if (p.failed) html = html.replace(/<\/div><\/div>$/, `<div class="msg-fail">Not sent<button class="link-btn" type="button" data-retry="${p.lid}">Retry</button><button class="link-btn" type="button" data-discard="${p.lid}">Discard</button></div></div></div>`);
+    blocks.push({ k: `p:${p.lid}`, html });
+    if (p.ask && !p.failed) blocks.push({ k: `pthink:${p.lid}`, html: thinkingHtml(t, { ...e, device: state.device }) });
+    prev = e;
+  }
+  if (!entries.length && !pending[t.id].length) blocks.push({ k: 'empty', html: emptyChatHtml(t) });
+  return blocks;
+}
+
+let chatFor = null;
+const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+function toBottom(smooth) {
+  const chat = $('chat');
+  chat.scrollTo({ top: chat.scrollHeight, behavior: smooth && !reduceMotion.matches ? 'smooth' : 'auto' });
+}
+function renderChatBody(t) {
+  const chat = $('chat');
+  if (!t) { chat.replaceChildren(); chatFor = null; return; }
+  const switching = chatFor !== t.id;
+  if (switching) { chat.replaceChildren(); chatFor = t.id; $('jump').hidden = true; }
+  const atBottom = switching || nearBottom(chat);
+  const added = patch(chat, chatBlocks(t), { animate: !switching, quiet });
+  if (atBottom) toBottom(!switching);
+  else if (added.some((el) => !el.classList.contains('mine'))) $('jump').hidden = false;
+}
+
+// ---------- composer ----------
+let mode = 'send';
+try { mode = localStorage.getItem('collab.mode') === 'ask' ? 'ask' : 'send'; } catch { /* no storage */ }
+function placeholder(t) {
+  if (mode === 'ask') return 'Ask about this task. A fresh Claude reads everyone\'s work and answers here.';
+  const others = othersIn(t);
+  return others.length ? `Message ${names(others)}` : 'Write a note for later';
+}
+function setMode(m) {
+  mode = m;
+  try { localStorage.setItem('collab.mode', m); } catch { /* no storage */ }
+  const c = $('bar').querySelector('.composer');
+  if (!c) return;
+  c.dataset.mode = m;
+  c.querySelectorAll('button[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+  const t = selectedChat();
+  if (t) $('input').placeholder = placeholder(t);
+  $('bar').querySelector('.composer-hint').innerHTML = m === 'ask' ? 'Enter asks · Shift Enter for a new line' : 'Enter sends · Alt J asks AI';
+}
+function grow() {
+  const input = $('input');
+  if (!input) return;
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight, innerHeight * .4)}px`;
+  $('view').style.setProperty('--bar-h', `${$('bar').offsetHeight}px`);
+}
 function renderBar(t) {
   const bar = $('bar');
   const key = t ? t.id : '';
-  if (bar.dataset.for === key) return;
+  if (bar.dataset.for === key) { if (t) $('input').placeholder = placeholder(t); return; }
   bar.dataset.for = key;
   if (!t) { bar.innerHTML = ''; return; }
   bar.innerHTML = `
-    <textarea id="input" rows="2" placeholder="Message"></textarea>
-    <div class="buttons">
-      <button class="btn primary" data-target="send">Send${keys('Alt', 'K')}</button>
-      <button class="btn" data-target="ask" title="A fresh Claude on your machine answers from all the contexts in this task">Ask AI${keys('Alt', 'J')}</button>
+    <div class="composer" data-mode="${mode}">
+      <textarea id="input" rows="1" aria-label="Message"></textarea>
+      <div class="composer-row">
+        <div class="modes" role="group" aria-label="Send as">
+          <button type="button" data-mode="send" aria-pressed="${mode === 'send'}" title="Write to the task's members (Alt K)">Message</button>
+          <button type="button" data-mode="ask" aria-pressed="${mode === 'ask'}" title="A fresh Claude on this laptop answers from every context in the task (Alt J)">Ask AI</button>
+        </div>
+        <span class="composer-hint"></span>
+        <button class="send-btn" type="button" id="send" aria-label="Send" disabled>${icon('send')}</button>
+      </div>
     </div>`;
   const input = $('input');
-  if (typed[t.id] !== undefined) input.value = typed[t.id];
-  input.oninput = () => (typed[t.id] = input.value);
+  input.value = typed[t.id] ?? '';
+  setMode(mode);
+  const sync = () => { $('send').disabled = !input.value.trim(); grow(); };
+  input.oninput = () => { typed[t.id] = input.value; sync(); };
   input.onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); bar.querySelector(`[data-target="${lastTarget}"]`).click(); }
-
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(mode); return; }
     const shortcut = e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey && { KeyJ: 'ask', KeyK: 'send' }[e.code];
-    if (shortcut) { e.preventDefault(); bar.querySelector(`[data-target="${shortcut}"]`).click(); }
+    if (shortcut) { e.preventDefault(); setMode(shortcut); send(shortcut); }
   };
+  sync();
+}
+$('bar').addEventListener('click', (e) => {
+  const m = e.target.closest('button[data-mode]')?.dataset.mode;
+  if (m) { setMode(m); $('input').focus(); return; }
+  if (e.target.closest('#send')) send(mode);
+});
+
+async function deliver(taskId, p) {
+  p.failed = false;
+  render();
+  const out = await post(`/api/tasks/${taskId}/chat`, { text: p.text, ask: p.ask });
+  if (out?.id) { p.id = out.id; quiet.add(out.id); quiet.add(`think:${out.id}`); }
+  else p.failed = true;
+  await refresh();
+}
+function send(as) {
+  const t = selectedChat(), input = $('input');
+  const text = input?.value.trim();
+  if (!t || !text) return;
+  const p = { lid: ++lid, text, ask: as === 'ask', at: Date.now() / 1000 };
+  (pending[t.id] ??= []).push(p);
+  delete typed[t.id];
+  input.value = '';
+  $('send').disabled = true;
+  const btn = $('send');
+  btn.classList.remove('fly'); void btn.offsetWidth; btn.classList.add('fly');
+  grow();
+  render();
+  toBottom(true);
+  deliver(t.id, p);
+}
+$('chat').addEventListener('click', (e) => {
+  const d = e.target.closest('button')?.dataset ?? {};
+  const t = selectedChat();
+  if (d.earlier) showEarlier(d.earlier);
+  else if (d.invite) invite();
+  else if (t && d.retry) { const p = pending[t.id]?.find((x) => x.lid === Number(d.retry)); if (p) deliver(t.id, p); }
+  else if (t && d.discard) { pending[t.id] = pending[t.id].filter((x) => x.lid !== Number(d.discard)); render(); }
+  else if (t && d.askAgain) {
+    const q = chatEntries(t).entries.find((x) => x.id === d.askAgain);
+    if (q) { (pending[t.id] ??= []).push({ lid: ++lid, text: q.text, ask: true, at: Date.now() / 1000 }); render(); toBottom(true); deliver(t.id, pending[t.id].at(-1)); }
+  }
+});
+// the chat stays anchored to its newest message when anything around it changes size
+let stick = true;
+$('chat').addEventListener('scroll', () => { stick = nearBottom($('chat')); if (stick) $('jump').hidden = true; }, { passive: true });
+new ResizeObserver(() => { if (stick) $('chat').scrollTop = $('chat').scrollHeight; }).observe($('chat'));
+$('jump').onclick = () => { toBottom(true); $('jump').hidden = true; };
+
+// ---------- head and brief ----------
+const justJoined = new Set();
+function stackHtml(t) {
+  const people = [...t.members].sort((a, b) => (a === me) - (b === me));
+  const shown = people.slice(0, 4);
+  return `${shown.map((u) => avatar(u, 'sm', justJoined.has(u) ? 'pop' : '')).join('')}${people.length > 4 ? `<span class="more">+${people.length - 4}</span>` : ''}`;
+}
+function renderHead(t) {
+  if (!t) { setHTML($('chatHead'), ''); return; }
+  const others = othersIn(t);
+  const busy = workingIn(t);
+  const sub = [
+    t.jira ? jiraKey(t) : '',
+    others.length ? plural(t.members.length, 'person').replace('persons', 'people') : 'Only you',
+    busy.length ? `<span class="live-dot"></span><span class="on">${busy.length === 1 ? `${esc(firstName(busy[0].owner))}'s agent is working` : `${busy.length} agents working`}</span>` : '',
+  ].filter(Boolean).join('<span aria-hidden="true">·</span>');
+  setHTML($('chatHead'), `
+    <button class="icon-btn back" type="button" data-back aria-label="All tasks">${icon('back')}</button>
+    <div class="head-title"><div class="name ellipsis" title="Created by ${esc(t.createdBy ?? '')}, ${day(t.createdAt)}">${esc(t.name)}</div><div class="head-sub">${sub}</div></div>
+    ${lite ? `<button class="stack" type="button" data-people title="People in this task">${stackHtml(t)}</button>
+    <button class="btn small invite-btn" type="button" data-invite>Invite</button>` : `<button class="icon-btn" type="button" data-people title="Files, comments and contexts">${icon('people')}</button>`}`);
 }
 
-// the task itself, above its chat: who made it, its repository, documents and description
-let infoClosed = false, descOpen = false;
-try { infoClosed = localStorage.getItem('collab.infoClosed') === '1'; } catch { /* no storage */ }
+let descOpen = false;
+const DOC_LIMIT = 4;
+let docsOpen = false;
 function renderTaskInfo(t) {
   const box = $('taskInfo');
-  if (!t || !lite) { box.innerHTML = ''; return; }
-  const docs = (t.docs ?? []).map((d) => {
+  if (!t || !lite) { setHTML(box, ''); return; }
+  const docs = t.docs ?? [];
+  const shown = docsOpen ? docs : docs.slice(0, DOC_LIMIT);
+  const chips = shown.map((d) => {
     const href = `/api/tasks/${encodeURIComponent(t.id)}/doc?${new URLSearchParams(d.id ? { id: d.id } : { name: d.name })}`;
     const title = esc(d.by ? `${d.name}, added by ${d.by}` : d.name);
-    const label = `${esc(d.name)}<span class="faint">${kb(d.size)}</span>`;
+    const label = `${icon('file')}<span class="ellipsis">${esc(base(d.name))}</span><span class="size">${kb(d.size)}</span>`;
     return d.removable
-      ? `<span class="doc-chip" title="${title}"><a href="${href}" target="_blank" rel="noopener">${label}</a><button class="doc-x" type="button" data-remove-doc="${esc(d.id)}" data-name="${esc(d.name)}" title="Remove">×</button></span>`
-      : `<a class="doc-chip" href="${href}" target="_blank" rel="noopener" title="${title}">${label}</a>`;
+      ? `<span class="chip" title="${title}"><a href="${href}" target="_blank" rel="noopener">${label}</a><button class="chip-x" type="button" data-remove-doc="${esc(d.id)}" data-name="${esc(d.name)}" aria-label="Remove ${esc(d.name)}">×</button></span>`
+      : `<a class="chip" href="${href}" target="_blank" rel="noopener" title="${title}">${label}</a>`;
   }).join('');
-  const add = t.members.includes(me) ? `<button class="link-btn" type="button" data-add-docs="files">Add files</button><button class="link-btn" type="button" data-add-docs="folder">Add folder</button>` : '';
-  const hasMore = t.description || docs;
-  const key = JSON.stringify([t.id, t.description, t.repo, t.docs, t.createdBy, infoClosed, descOpen]);
-  if (box.dataset.key === key) return;
-  box.dataset.key = key;
-  box.classList.toggle('closed', infoClosed);
-  box.innerHTML = `
-    <div class="info-meta"><span>Created by ${esc(t.createdBy ?? '')} · ${day(t.createdAt)}</span>
-      ${t.repo ? `<span>Repository <a href="https://github.com/${esc(t.repo)}" target="_blank" rel="noopener">${esc(t.repo)}</a></span>` : ''}
-      ${hasMore ? `<button class="link-btn" type="button" data-info-toggle>${infoClosed ? 'Show details' : 'Hide details'}</button>` : ''}</div>
-    ${t.description ? `<div class="prose${descOpen ? ' open' : ''}" data-desc title="Click to show all">${esc(t.description)}</div>` : ''}
-    ${docs || add ? `<div class="info-row">${docs}${add}</div>` : ''}`;
+  const more = docs.length > DOC_LIMIT ? `<button class="chip add" type="button" data-docs-toggle>${docsOpen ? 'Fewer' : `${docs.length - DOC_LIMIT} more`}</button>` : '';
+  const repo = t.repo ? `<a class="chip" href="https://github.com/${esc(t.repo)}" target="_blank" rel="noopener" title="Repository">${icon('repo')}<span class="ellipsis">${esc(t.repo)}</span></a>` : '';
+  const add = t.members.includes(me) ? `<div class="menu"><button class="chip add menu-btn" type="button" title="Specs and notes that Ask AI reads">${icon('plus')}${docs.length ? 'Add' : 'Add a spec or notes'}</button>
+      <div class="menu-list"><button type="button" data-add-docs="files">Files</button><button type="button" data-add-docs="folder">Folder</button></div></div>` : '';
+  setHTML(box, `
+    ${t.description ? `<p class="brief${descOpen ? ' open' : ''}" data-desc title="${descOpen ? 'Show less' : 'Show all'}">${esc(t.description)}</p>` : ''}
+    ${repo || chips || add ? `<div class="info-row">${repo}${chips}${more}${add}</div>` : ''}`);
 }
 $('taskInfo').addEventListener('click', (e) => {
   const addDocs = e.target.closest('[data-add-docs]')?.dataset.addDocs;
   const remove = e.target.closest('[data-remove-doc]');
   if (addDocs) { $(addDocs === 'folder' ? 'docFolder' : 'docFiles').click(); return; }
   if (remove) { removeDoc(remove.dataset.removeDoc, remove.dataset.name); return; }
-  if (e.target.closest('[data-info-toggle]')) {
-    infoClosed = !infoClosed;
-    try { localStorage.setItem('collab.infoClosed', infoClosed ? '1' : '0'); } catch { /* no storage */ }
-  } else if (e.target.closest('[data-desc]')) descOpen = !descOpen;
+  if (e.target.closest('[data-docs-toggle]')) docsOpen = !docsOpen;
+  else if (e.target.closest('[data-desc]')) descOpen = !descOpen;
   else return;
   renderTaskInfo(selectedChat());
 });
 
+// ---------- the people rail: each person, and under them their agents with what they are doing ----------
+function agentGroups(t) {
+  // one row per person and project: Claude Code reopened in a project is the same agent, its newest conversation
+  // shown (a running one first)
+  const groups = new Map();
+  for (const id of t.agents) {
+    const a = agent(id);
+    const key = `${a?.owner}|${a?.project || id}`;
+    groups.set(key, [...(groups.get(key) ?? []), id]);
+  }
+  return [...groups.values()].map((ids) => ({ id: ids.find((i) => working(agent(i))) || ids.find((i) => agent(i)?.live) || ids.at(-1), count: ids.length }))
+    .sort((x, y) => lastActive(agent(y.id) ?? {}) - lastActive(agent(x.id) ?? {}));
+}
+function agentRowHtml(id, count) {
+  const a = agent(id);
+  const st = statusOf(a);
+  return `<button class="agent-row" type="button" data-ctx="${id}" title="See what it shared">
+      ${agentAvatar(a?.owner, 'sm', st.on ? 'working' : a?.live ? '' : 'off')}
+      <span style="min-width:0"><span class="agent-name">${esc(agentName(id))}</span><span class="agent-status${st.on ? ' on' : ''}">${esc(st.text)}${count > 1 ? ` · ${count} conversations` : ''}</span></span></button>`;
+}
+let inviteMade = null;  // { task, link, expiresAt }
+function railBlocks(t) {
+  const groups = agentGroups(t);
+  const people = [...t.members].sort((a, b) => {
+    const act = (u) => Math.max(0, ...groups.filter((g) => agent(g.id)?.owner === u).map((g) => lastActive(agent(g.id))));
+    return act(b) - act(a) || (a === me) - (b === me);
+  });
+  const blocks = [{ k: 'title', html: `<div class="rail-title"><span>People</span><button class="icon-btn rail-close" type="button" data-rail-close aria-label="Close">${icon('x')}</button></div>` }];
+  for (const u of people) {
+    const mine = groups.filter((g) => agent(g.id)?.owner === u);
+    const empty = u === me
+      ? `<div class="person-empty">Run <code>${esc(state.cli ?? 'collab')}</code> in your project folder and pick this task to link your Claude.</div>`
+      : '<div class="person-empty">No Claude conversation linked yet</div>';
+    blocks.push({ k: `p:${u}`, html: `<div class="person">
+        <div class="person-row">${avatar(u, '', justJoined.has(u) ? 'pop' : '')}<span class="person-name ellipsis">${esc(uname(u))}</span></div>
+        ${mine.length ? `<div class="person-agents">${mine.map((g) => agentRowHtml(g.id, g.count)).join('')}</div>` : empty}</div>` });
+  }
+  const made = inviteMade?.task === t.id ? `<div class="invite-made">
+      <div class="invite-link"><span>${esc(inviteMade.link)}</span><button class="btn small" type="button" data-copy-link>${inviteMade.copied ? `${icon('check')}Copied` : 'Copy'}</button></div>
+      <div class="note">Send it to one person. It works once, until ${day(inviteMade.expiresAt)} ${time(inviteMade.expiresAt)}.</div></div>` : '';
+  blocks.push({ k: 'invite', html: `<div class="invite-card">
+      <button class="btn" type="button" data-invite>${icon('link')}Invite someone</button>${made}</div>` });
+  blocks.push({ k: 'foot', html: '<div class="rail-foot"><button class="link-btn" type="button" data-members>Members, devices and invite links</button></div>' });
+  return blocks;
+}
+function renderRail(t) {
+  $('sideBlock').hidden = !t;
+  if (!t) return;
+  if (lite) $('sideBlock').dataset.tab = 'agents';
+  const box = $('chatAgents');
+  if (box.querySelector('.menu.open')) return;
+  if (!lite) {
+    // full mode keeps its plain list of contexts beside files and comments
+    const rows = agentGroups(t).map(({ id, count }) => `<div class="side-agent">${agentRowHtml(id, count)}</div>`).join('');
+    setHTML(box, rows || `<div class="side-agent faint">No contexts yet. In Claude Code started with collab, link a conversation to ${t.jira?.key ? esc(t.jira.key) : "this task's ticket"}.</div>`);
+    return;
+  }
+  if (railFor !== t.id) { box.replaceChildren(); railFor = t.id; }
+  patch(box, [{ k: 'sec', html: '<div class="rail-sec"></div>' }]);
+  patch(box.firstElementChild, railBlocks(t), { animate: true });
+}
+let railFor = null;
+
+async function invite() {
+  const t = selectedChat();
+  if (!t) return;
+  const inv = await local('/local/invites', { task: t.id, for: '' });
+  if (!inv) return;
+  inviteMade = { task: t.id, link: inv.link, expiresAt: inv.expiresAt, copied: false };
+  try { await navigator.clipboard.writeText(inv.link); inviteMade.copied = true; } catch { /* shown to copy by hand */ }
+  if (!document.body.classList.contains('docked')) document.body.classList.add('rail-open');
+  renderRail(t);
+  toast(inviteMade.copied ? `<span class="tick">${icon('check')}</span>Invite link copied. Send it to one teammate.` : 'Invite link ready. Copy it from the people panel.');
+}
+$('rail').addEventListener('click', async (e) => {
+  const d = e.target.closest('button')?.dataset ?? {};
+  if (d.ctx) { openContext(d.ctx); return; }
+  if ('invite' in d) { invite(); return; }
+  if ('railClose' in d) { document.body.classList.remove('rail-open'); return; }
+  if ('members' in d) { openTeam(selected); return; }
+  if ('copyLink' in d && inviteMade) {
+    await navigator.clipboard.writeText(inviteMade.link).catch(() => {});
+    inviteMade.copied = true;
+    renderRail(selectedChat());
+  }
+});
+$('scrim').onclick = () => document.body.classList.remove('rail-open');
+
+// ---------- first run ----------
+function heroArt(small = false) {
+  const a = hueOf(me), b = HUES[(HUES.indexOf(a) + 3) % HUES.length];
+  return `<svg class="hero-art" viewBox="0 0 240 96" aria-hidden="true"${small ? ' style="width:200px;height:80px"' : ''}>
+      <line x1="66" y1="48" x2="174" y2="48" stroke="rgba(238,240,245,.14)" stroke-dasharray="3 5"/>
+      <rect x="22" y="26" width="44" height="44" rx="12" fill="${a}" fill-opacity=".14" stroke="${a}" stroke-opacity=".4"/>
+      <text x="44" y="56" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="22" font-weight="600" fill="${a}">›</text>
+      <rect x="174" y="26" width="44" height="44" rx="12" fill="${b}" fill-opacity=".14" stroke="${b}" stroke-opacity=".4"/>
+      <text x="196" y="56" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="22" font-weight="600" fill="${b}">›</text>
+      <circle class="travel" cx="54" cy="48" r="3.5" fill="#4fb3a9"/>
+      <circle class="travel back" cx="54" cy="48" r="3.5" fill="#4fb3a9" style="transform-origin:120px 48px;transform:scaleX(-1)"/>
+    </svg>`;
+}
+function renderHero(t) {
+  const show = lite && !t && !myChats().length;
+  $('hero').hidden = !show;
+  for (const id of ['chatHead', 'taskInfo', 'chat', 'bar']) $(id).hidden = show;
+  if (!show) return;
+  setHTML($('hero'), `<div class="hero">
+      ${heroArt()}
+      <h1>Hi ${esc(firstName(me))}. Start your first task.</h1>
+      <p>A task brings your teammates, their Claude conversations and one chat together, so every agent can see what the others are doing.</p>
+      <button class="btn primary lg" type="button" data-new-task>${icon('plus')}New task<kbd>N</kbd></button>
+      <p class="small">Got an invite link? Open it in your browser to join a task.</p></div>`);
+}
+
 function renderChatView() {
   const t = selectedChat();
-  $('chatHead').innerHTML = t ? `<div class="name ellipsis">${esc(t.name)}</div>${jiraKey(t)}${lite ? `<button class="btn small" type="button" data-members="${t.id}" style="margin-left:auto">Members</button>` : ''}` : '';
+  document.body.classList.toggle('has-task', Boolean(t));
+  document.body.classList.toggle('no-tasks', lite && !myChats().length);
+  if (!t) document.body.classList.remove('rail-open');
+  renderHero(t);
+  renderHead(t);
   renderTaskInfo(t);
-  const chat = $('chat');
-  const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
-  chat.innerHTML = t ? renderChat(t) : '';
-  if (atBottom) chat.scrollTop = chat.scrollHeight;
+  renderChatBody(t);
   renderBar(t);
-
-  $('sideBlock').hidden = !t;
-
-  document.querySelectorAll('#sideTabs [data-tab="files"], #sideTabs [data-tab="comments"]').forEach((b) => (b.hidden = lite));
-  if (lite) $('sideBlock').dataset.tab = 'agents';
+  renderRail(t);
   if (t) {
-    $('chatFiles').innerHTML = fileRows(t);
-    $('chatComments').innerHTML = t.jira ? (commentRows(t) || '<div class="side-agent faint">No comments yet.</div>') : '';
-    $('chatComment').placeholder = t.jira ? `Comment on ${t.jira.key} in Jira` : '';
-    $('chatCommentForm').hidden = !t.jira;
-
-    // one row per person and project: Claude Code reopened in a project is the same agent, its newest conversation
-    // shown (a running one first); one whose Claude Code was closed says so instead of "publishing"
-    const groups = new Map();
-    for (const id of t.agents) {
-      const a = agent(id);
-      const key = `${a?.owner}|${a?.project || id}`;
-      const g = groups.get(key) || [];
-      g.push(id);
-      groups.set(key, g);
+    if (!lite) {
+      $('chatFiles').innerHTML = fileRows(t);
+      $('chatComments').innerHTML = t.jira ? (commentRows(t) || '<div class="side-agent faint">No comments yet.</div>') : '';
+      $('chatComment').placeholder = t.jira ? `Comment on ${t.jira.key} in Jira` : '';
+      $('chatCommentForm').hidden = !t.jira;
     }
-    const rows = [...groups.values()].map((ids) => ({ id: ids.find((i) => agent(i)?.live) || ids[ids.length - 1], count: ids.length, ids }))
-      .sort((x, y) => (agent(y.id)?.live ? 1 : 0) - (agent(x.id)?.live ? 1 : 0));
-    if (!$('chatAgents').querySelector('.menu.open')) $('chatAgents').innerHTML = rows.map(({ id, count, ids }) => {
-      const a = agent(id);
-      const mine = a?.owner === me;
-      const who = a ? esc(uname(a.owner)) : '';
-      return `<div class="side-agent ctx-row" data-ctx="${id}" title="Show what it shared">
-          <div class="head-agent"><span class="ellipsis grow ${mine ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span></div>
-          <div class="ctx-row-sub">${[who, count > 1 ? `${count} conversations` : ''].filter(Boolean).join(' · ')}</div></div>`;
-    }).join('') + addAgentRow(t);
+    document.querySelectorAll('#sideTabs [data-tab="files"], #sideTabs [data-tab="comments"]').forEach((b) => (b.hidden = lite));
   }
 }
 
-function addAgentRow(t) {
-  if (!t.members.includes(me) || t.agents.length) return '';
-  return `<div class="side-agent faint">No contexts yet. In Claude Code started with collab, link a conversation to ${lite ? 'this task' : t.jira?.key ? esc(t.jira.key) : "this task's ticket"}.</div>`;
-}
+$('chatHead').addEventListener('click', (e) => {
+  const d = e.target.closest('button')?.dataset ?? {};
+  if ('back' in d) { selected = null; render(); return; }
+  if ('invite' in d) { invite(); return; }
+  if ('people' in d) {
+    if (document.body.classList.contains('docked') && lite) openTeam(selected);
+    else document.body.classList.toggle('rail-open');
+  }
+});
 
 const commentRows = (t) => t.comments.map((c) => `<div class="comment"><div class="who">${esc(c.author)} · ${day(c.createdAt)} ${time(c.createdAt)}</div><div class="prose">${esc(c.text)}</div></div>`).join('');
 
@@ -774,7 +1475,7 @@ async function addComment(taskId, text) {
 }
 
 const openFolders = new Set();
-function fileRows(t, base = 16) {
+function fileRows(t, indentBase = 16) {
   const root = { folders: {}, files: [] };
   for (const f of Object.values(t?.files ?? {})) {
     const parts = f.name.split('/');
@@ -782,7 +1483,7 @@ function fileRows(t, base = 16) {
     for (const dir of parts.slice(0, -1)) node = node.folders[dir] ??= { folders: {}, files: [] };
     node.files.push({ ...f, base: parts.at(-1) });
   }
-  const indent = (depth) => `style="padding-left:${base + depth * 16}px"`;
+  const indent = (depth) => `style="padding-left:${indentBase + depth * 16}px"`;
   const rows = (node, path, depth) => [
     ...Object.keys(node.folders).sort().map((dir) => {
       const key = `${t.id}/${path}${dir}`;
@@ -803,12 +1504,18 @@ document.addEventListener('click', (e) => {
 });
 
 function selectChat(id) {
-  if (id !== selected) $('chatComment').value = '';
+  if (id !== selected) { $('chatComment').value = ''; descOpen = false; docsOpen = false; }
   selected = id;
   setView('chats');
-  $('chat').scrollTop = $('chat').scrollHeight;
-  $('chat').querySelector('.unread-divider')?.scrollIntoView({ block: 'start' });
-  $('input')?.focus();
+  const t = selectedChat();
+  if (t) for (const sid of t.agents) if (agent(sid)?.live && agent(sid)?.context && !tails[sid]) fetchTail(sid);
+  const chat = $('chat');
+  chat.scrollTop = chat.scrollHeight;
+  // to the first unread message, without scrolling anything around the chat
+  const unread = chat.querySelector('.unread-divider');
+  if (unread) chat.scrollTop += unread.getBoundingClientRect().top - chat.getBoundingClientRect().top - 8;
+  stick = nearBottom(chat);
+  if (matchMedia('(hover: hover)').matches) $('input')?.focus();
 }
 
 let readPending = null;
@@ -825,8 +1532,7 @@ async function markChatRead() {
 }
 for (const type of ['wheel', 'touchstart', 'mousedown', 'keydown']) $('view').addEventListener(type, markChatRead, { passive: true });
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
+// ---------- full mode: the tasks view ----------
 function renderTasks() {
   const tasks = state.tasks.filter(visible).sort((a, b) => b.updatedAt - a.updatedAt);
   if (openTask && !tasks.some((t) => t.id === openTask)) openTask = null;
@@ -851,7 +1557,6 @@ function renderTask() {
   if (!t) { $('task').innerHTML = ''; return; }
   const member = t.members.includes(me);
   const myShared = Object.values(state.sessions).filter((s) => s.owner === me && s.shared);
-  const myAssigned = t.agents.filter((id) => agent(id)?.owner === me);
 
   const description = (t.description
     ? `<div class="section"><div class="section-head">Description</div><div class="prose">${esc(t.description)}</div></div>` : '')
@@ -864,10 +1569,8 @@ function renderTask() {
     const theirs = t.agents.filter((id) => agent(id)?.owner === user);
     agents += `<div class="member">${esc(uname(user))}</div>`;
     agents += theirs.map((id) => {
-      const action = user === me
-        ? `<button class="btn small" data-unassign="${id}">Remove</button>`
-        : '';
-      return `<div class="row">${dot(agent(id)?.live)}<span class="grow ellipsis ${user === me ? 'c-my-agent' : 'c-their-agent'}">${esc(agentName(id))}</span>${action}</div>`;
+      const action = user === me ? `<button class="btn small" data-unassign="${id}">Remove</button>` : '';
+      return `<div class="row">${dot(agent(id)?.live)}<span class="grow ellipsis">${esc(agentName(id))}</span>${action}</div>`;
     }).join('');
     if (user === me) {
       const assignable = myShared.filter((s) => !t.agents.includes(s.id));
@@ -879,14 +1582,6 @@ function renderTask() {
     }
   }
 
-  if (lite) {
-    $('task').innerHTML = `
-      <div class="task-head"><h1>${esc(t.name)}</h1><button class="btn" data-members="1">Members</button><button class="btn" data-open-chat="1">Open chat</button></div>
-      <div class="task-meta">Created by ${esc(t.createdBy)} · ${day(t.createdAt)} · ${t.members.map((u) => esc(uname(u))).join(', ')}</div>
-      ${description}
-      <div class="section"><div class="section-head">Contexts</div>${agents}</div>`;
-    return;
-  }
   $('task').innerHTML = `
     <div class="task-head"><h1>${esc(t.name)}</h1>${member ? '<button class="btn" data-open-chat="1">Open chat</button>' : '<button class="btn primary" data-join="1">Join</button>'}</div>
     ${jiraKey(t)}
@@ -912,7 +1607,7 @@ function openTaskView(id) {
   renderTasks();
 }
 
-
+// ---------- a context, what it shared ----------
 let ctxOpen = null;
 let ctxLoaded = { id: null, generation: null, chunks: 0, lastEnd: 0, data: '', info: null };
 
@@ -933,13 +1628,15 @@ function openContext(id) {
   loadContext();
 }
 
-function ctxLines(r, agentLabel, developer) {
+function ctxLine(r, s) {
   const t = r.t ? Date.parse(r.t) / 1000 : null;
-  if (r.role === 'developer') return line(t, developer, `<div class="line-text">${esc(r.text)}</div>`, { cls: 'c-me' });
-  if (r.role === 'agent') return line(t, agentLabel, `<div class="md">${md(r.text)}</div>`, { cls: 'c-my-agent' });
-  if (r.role === 'edit') return line(t, '', `<div class="line-text muted">edited <span class="mono">${esc(r.text)}</span></div>`);
-  if (r.role === 'error') return line(t, '', `<details class="ctx-tool"><summary>${esc(r.text.split('\n')[0])}</summary><pre>${esc(r.text)}</pre></details>`);
-  if (r.role === 'summary') return line(t, 'Summary', `<div class="md">${md(r.text)}</div>`, { cls: 'muted' });
+  const when = `<time>${t ? time(t) : ''}</time>`;
+  const hue = `style="--hue:${hueOf(s.owner)}"`;
+  if (r.role === 'developer') return `<div class="cline" ${hue}>${when}<div><div class="who">${esc(uname(s.owner))}</div><div class="text">${esc(r.text)}</div></div></div>`;
+  if (r.role === 'agent') return `<div class="cline" ${hue}>${when}<div><div class="who">${esc(s.name)}</div><div class="md">${md(r.text)}</div></div></div>`;
+  if (r.role === 'edit') return `<div class="cline">${when}<div class="act">Edited <code>${esc(r.text)}</code></div></div>`;
+  if (r.role === 'error') return `<div class="cline">${when}<details class="ctx-tool"><summary>${esc(r.text.split('\n')[0])}</summary><pre>${esc(r.text)}</pre></details></div>`;
+  if (r.role === 'summary') return `<div class="cline">${when}<div><div class="who faint">Summary</div><div class="md">${md(r.text)}</div></div></div>`;
   return '';
 }
 
@@ -950,7 +1647,8 @@ async function loadContext() {
   const same = ctxLoaded.id === s.id && c && ctxLoaded.generation === c.generation && ctxLoaded.chunks <= c.chunks;
   if (!same) ctxLoaded = { id: s.id, generation: c?.generation ?? null, chunks: 0, lastEnd: 0, data: '', info: null };
   if (c && (!same || ctxLoaded.chunks < c.chunks || !ctxLoaded.info)) {
-    const r = await fetch(`/api/sessions/${s.id}/context?${new URLSearchParams({ since: ctxLoaded.chunks, after: ctxLoaded.lastEnd })}`);
+    let r;
+    try { r = await fetch(`/api/sessions/${s.id}/context?${new URLSearchParams({ since: ctxLoaded.chunks, after: ctxLoaded.lastEnd })}`); } catch { setConn('down'); return; }
     if (!r.ok || ctxLoaded.id !== s.id) return;
     const info = await r.json();
     if (info.generation !== ctxLoaded.generation || info.since !== ctxLoaded.chunks) {
@@ -974,35 +1672,35 @@ function renderContext() {
     return;
   }
   const c = s.context;
-  const key = JSON.stringify([s.id, s.name, s.shared, s.revokedAt, c, ctxLoaded.id, ctxLoaded.chunks]);
+  const st = statusOf(s);
+  const key = JSON.stringify([s.id, s.name, s.shared, s.revokedAt, c, ctxLoaded.id, ctxLoaded.chunks, st]);
   if (key === ctxRendered) return;
   ctxRendered = key;
-  const facts = [
-    ['Folder', `<span class="mono">${esc(s.folder ?? '')}</span>`],
-    ['Last update', c ? `${day(c.updatedAt)} ${time(c.updatedAt)}` : 'none yet'],
-  ];
+  const facts = [['Folder', `<span class="mono">${esc(s.folder ?? '')}</span>`]];
   if (c) {
     // Ask AI reads up to 360 KB of contexts per question, shared between a task's contexts; more than that is cut to the newest
     const n = Math.max(1, ...state.tasks.filter((t) => t.agents.includes(s.id)).map((t) => t.agents.length));
     const budget = Math.max(20000, 360000 / n), used = Math.min(1, c.bytes / budget);
-    facts.push(['Context size', `<div class="ctx-size"><div class="ctx-bar"><div style="width:${Math.max(2, used * 100).toFixed(1)}%;background:hsl(${Math.round(120 * (1 - used))} 65% 45%)"></div></div>
+    facts.push(['Branch', c.ref ? `<span class="mono">${esc(c.ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, ''))}</span>` : 'not pushed']);
+    facts.push(['Size', `<div class="ctx-size"><div class="ctx-bar"><div style="width:${Math.max(2, used * 100).toFixed(1)}%;background:${used >= 1 ? 'var(--danger)' : used > .75 ? '#e0ae6b' : 'var(--accent)'}"></div></div>
       <span>${kb(c.bytes)} of ${kb(budget)}${used >= 1 ? ' · Ask AI reads only the newest part' : ''}</span></div>`]);
-    facts.push(['Branch', c.ref ? esc(c.ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, '')) : 'not pushed']);
   }
   const log = $('ctxLog');
   const atBottom = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   const scrollTop = log?.scrollTop;
   const lines = ctxLoaded.id === s.id ? ctxLoaded.data.split('\n').filter(Boolean).map((l) => {
-    try { return ctxLines(JSON.parse(l), s.name, uname(s.owner)); } catch { return ''; }
+    try { return ctxLine(JSON.parse(l), s); } catch { return ''; }
   }).join('') : '';
   $('ctx').innerHTML = `
-    <div class="ctx-head"><h1>${esc(s.name)}</h1>
+    <div class="ctx-head">${agentAvatar(s.owner, '', st.on ? 'working' : s.live ? '' : 'off')}
+      <div style="min-width:0"><h1>${esc(s.name)}</h1><div class="ctx-who">${esc(uname(s.owner))}'s Claude · <span class="${st.on ? 'on' : ''}">${esc(st.text)}</span></div></div>
       <dl class="ctx-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>
-    <div id="ctxLog">${lines || '<div class="ctx-empty">No conversation uploaded yet.</div>'}</div>`;
+    <div id="ctxLog">${lines || '<div class="ctx-empty">Nothing shared yet. It appears after the conversation\'s first turn.</div>'}</div>`;
   const next = $('ctxLog');
   next.scrollTop = atBottom ? next.scrollHeight : scrollTop;
 }
 
+// ---------- header bits ----------
 function renderNav() {
   const newTasks = state.tasks.filter((t) => !seen(t.id) && !t.members.includes(me)).length;
   const chatNotifs = state.notifications.filter((n) => n.kind === 'message' && !n.read).length;
@@ -1013,6 +1711,8 @@ function renderNav() {
     a.dataset.label ??= a.textContent;
     a.innerHTML = `${a.dataset.label}${bubble ? `<span class="count-bubble">${bubble > 99 ? '99+' : bubble}</span>` : ''}${count ? `<span class="new-mark">${count}</span>` : ''}`;
   });
+  const unread = myChats().reduce((n, t) => n + unreadIn(t), 0);
+  document.title = unread ? `(${unread}) collab` : 'collab';
 }
 
 let shownUnread = new Set();
@@ -1022,9 +1722,9 @@ function renderNotifications() {
   const count = $('bell').querySelector('.bell-count');
   count.hidden = !unread;
   count.textContent = unread > 99 ? '99+' : unread;
-  $('notifList').innerHTML = list.map((n) =>
-    `<button type="button" class="notif${n.read && !shownUnread.has(n.id) ? '' : ' unread'}" data-notif="${n.id}">${esc(n.text)}<span class="when">${day(n.at)} ${time(n.at)}</span></button>`).join('')
-    || '<div class="notif-empty">No notifications</div>';
+  setHTML($('notifList'), list.map((n) =>
+    `<button type="button" class="notif${n.read && !shownUnread.has(n.id) ? '' : ' unread'}" data-notif="${n.id}">${esc(n.text)}<span class="when">${ago(n.at)}</span></button>`).join('')
+    || '<div class="notif-empty">Nothing new. Joins and changes to your tasks show up here.</div>');
 }
 $('bell').querySelector('.bell-btn').addEventListener('click', () => {
   if (!state || $('bell').classList.contains('open')) return;
@@ -1036,13 +1736,16 @@ $('notifList').onclick = (e) => {
   const n = state.notifications.find((x) => x.id === e.target.closest('[data-notif]')?.dataset.notif);
   if (!n) return;
   $('bell').classList.remove('open');
-  if (n.task && n.kind === 'message' && myChats().some((t) => t.id === n.task)) selectChat(n.task);
-  else if (n.task && task(n.task)) { setView('tasks'); openTaskView(n.task); }
+  if (n.task && myChats().some((t) => t.id === n.task)) selectChat(n.task);
+  else if (n.task && task(n.task) && !lite) { setView('tasks'); openTaskView(n.task); }
 };
 
 function render() {
-  if (lite && view !== 'chats') { view = 'chats'; document.body.className = 'v-chats'; }  // lite: one screen, tasks are chats
+  if (lite && view !== 'chats') view = 'chats';  // lite: one screen, tasks are chats
   document.body.classList.toggle('lite', lite);
+  document.body.classList.toggle('v-chats', view === 'chats');
+  document.body.classList.toggle('v-tasks', view === 'tasks');
+  setHTML($('me'), state ? `${avatar(me, 'sm')}<span class="me-name">${esc(state.me.name)}${!lite && state.team ? ` · ${esc(state.team.name)}` : ''}</span>` : '');
   renderNotifications();
   renderNav();
   if (view === 'chats') { renderList(); renderChatView(); }
@@ -1052,37 +1755,72 @@ function render() {
 
 function setView(v) {
   view = v;
-  document.body.className = `v-${v}`;
   if (state) render();
 }
 
+// ---------- state ----------
 let refreshSeq = 0;
 let latestRefresh = null;
+let knownMembers = null;  // task id -> members, to notice who joined
+function noticeJoins() {
+  const next = new Map(state.tasks.map((t) => [t.id, t.members]));
+  if (knownMembers) {
+    for (const t of myChats()) {
+      const before = knownMembers.get(t.id);
+      if (!before) continue;
+      for (const u of t.members) {
+        if (u === me || before.includes(u)) continue;
+        justJoined.add(u);
+        setTimeout(() => justJoined.delete(u), 1500);
+        toast(`${avatar(u, 'xs')}<span><b>${esc(uname(u))}</b> joined ${esc(t.name)}</span>`, { ms: 5000 });
+        if (inviteMade?.task === t.id) inviteMade = null;
+      }
+    }
+  }
+  knownMembers = next;
+}
 function refresh() {
   const seq = ++refreshSeq;
   latestRefresh = (async () => {
-    const r = await fetch('/api/state');
-    const next = await r.json().catch(() => ({}));
+    let r, next = {};
+    try {
+      r = await fetch('/api/state');
+      next = await r.json().catch(() => ({}));
+    } catch { if (seq === refreshSeq) setConn('down'); return; }
     if (seq !== refreshSeq) return latestRefresh;
     if (r.status === 401) {
       const status = await (await fetch('/local/status')).json().catch(() => ({}));
       showGate('signin', status.mode === 'lite' ? { lite: true } : next.detail);
       return;
     }
-    if (!r.ok) { $('error').textContent = typeof next.detail === 'string' ? next.detail : `request failed (${r.status})`; return; }
+    if (!r.ok) { showError(typeof next.detail === 'string' ? next.detail : `request failed (${r.status})`); return; }
+    setConn('ok');
     state = next;
     me = state.me.id;
     lite = Boolean(state.lite);
     if (!state.team && !lite) { showGate('team'); return; }
     hideGate();
-    $('me').textContent = lite ? state.me.name : `${state.me.name} · ${state.team.name}`;
     $('teamOpen').hidden = $('jiraOpen').hidden = lite;
     $('warnings').hidden = !state.warnings.length;
     $('warnings').textContent = state.warnings.length
       ? `Some team data failed its checks and is not shown (changed on the server or written outside the team): ${state.warnings.join('; ')}` : '';
+    noticeJoins();
     render();
   })();
   return latestRefresh;
+}
+// events come in bursts: one state fetch per burst
+let refreshTimer = null;
+const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 80); };
+
+// the gateway's connection, said plainly: reconnecting for a moment, and how to reopen it when it stopped
+let conn = 'ok';
+function setConn(next) {
+  if (next === conn) return;
+  conn = next;
+  $('conn').hidden = next !== 'retrying';
+  $('offline').hidden = next !== 'down';
+  if (next === 'down') $('offline').innerHTML = `collab stopped on this laptop. Run <code>${esc(state?.cli ?? 'collab')} ui</code> to open it again; this page reconnects by itself.`;
 }
 
 $('nav').onclick = (e) => {
@@ -1095,24 +1833,6 @@ $('nav').onclick = (e) => {
 $('list').onclick = (e) => {
   const b = e.target.closest('.pair');
   if (b) selectChat(b.dataset.id);
-};
-
-$('chatAgents').onclick = async (e) => {
-  const id = e.target.closest('[data-ctx]')?.dataset.ctx;
-  if (id) openContext(id);
-};
-
-$('bar').onclick = async (e) => {
-  const button = e.target.closest('button');
-  if (!button) return;
-  const { target } = button.dataset;
-  if (!target) return;
-  const text = $('input').value.trim();
-  if (!text) return;
-  lastTarget = target;
-  button.disabled = true;
-  const ok = await post(`/api/tasks/${selected}/chat`, { text, ask: target === 'ask' });
-  if (ok) { delete typed[selected]; $('bar').dataset.for = ''; await refresh(); } else button.disabled = false;
 };
 
 let fileTask = null;
@@ -1137,7 +1857,7 @@ $('fileInput').onchange = async () => {
     });
     if (!r.ok) {
       const detail = (await r.json().catch(() => ({}))).detail;
-      $('error').textContent = `${name}: ${typeof detail === 'string' ? detail : `upload failed (${r.status})`}`;
+      showError(`${name}: ${typeof detail === 'string' ? detail : `upload failed (${r.status})`}`);
       break;
     }
   }
@@ -1179,8 +1899,26 @@ document.addEventListener('click', (e) => {
   document.querySelectorAll('.menu.open').forEach((m) => { if (m !== menu) m.classList.remove('open'); });
   if (menu) menu.classList.toggle('open');
 });
+
+// keyboard: Ctrl/Cmd K or / to write, N for a new task, Alt Up/Down to move between tasks, Esc to close
+const typing = (el) => el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open'));
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.menu.open').forEach((m) => m.classList.remove('open'));
+    document.body.classList.remove('rail-open');
+    return;
+  }
+  if (!state || document.querySelector('dialog[open]') || e.isComposing) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('input')?.focus(); return; }
+  if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && view === 'chats') {
+    const ids = myChats().sort((a, b) => lastAt(b) - lastAt(a)).map((t) => t.id);
+    const i = ids.indexOf(selected) + (e.key === 'ArrowDown' ? 1 : -1);
+    if (ids[i]) { e.preventDefault(); selectChat(ids[i]); }
+    return;
+  }
+  if (typing(document.activeElement) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === '/') { e.preventDefault(); $('input')?.focus(); }
+  else if ((e.key === 'n' || e.key === 'N') && lite) { e.preventDefault(); openNewTask(); }
 });
 
 $('task').onclick = async (e) => {
@@ -1213,19 +1951,32 @@ $('ctxRemove').onclick = async () => {
 };
 $('ctxDialog').onclose = () => { ctxOpen = null; };
 
-
+// ---------- live updates ----------
 const RECONNECT_DELAY_MS = 2000;
+let retryTimer = null;
 function connect() {
   const events = new EventSource('/api/events');
-  events.onmessage = refresh;
-
+  events.onopen = () => { clearTimeout(retryTimer); if (conn !== 'ok') refresh(); setConn('ok'); };
+  events.onmessage = refreshSoon;
   events.addEventListener('context', (e) => {
-    if ($('ctxDialog').open && e.data === ctxOpen) refresh();
+    const sid = e.data;
+    activity[sid] = Date.now();
+    if ($('ctxDialog').open && sid === ctxOpen) refresh();
+    if (state && selectedChat()?.agents.includes(sid)) fetchTail(sid);
+    else if (state) { renderList(); renderHead(selectedChat()); }
   });
   events.onerror = () => {
-    if (events.readyState === EventSource.CLOSED) setTimeout(connect, RECONNECT_DELAY_MS);
+    // the browser retries by itself; after a few seconds without it, find out whether the gateway is still there
+    if (conn === 'ok') { clearTimeout(retryTimer); retryTimer = setTimeout(() => fetch('/local/ping').then(() => setConn('retrying'), () => setConn('down')), 3000); }
+    if (events.readyState === EventSource.CLOSED) { events.close(); setTimeout(connect, RECONNECT_DELAY_MS); }
   };
 }
+// once a second: the thinking lines; every 15 seconds: who is still working
+let ticks = 0;
+setInterval(() => {
+  tickThinking();
+  if (++ticks % 15 === 0 && state && view === 'chats') { renderList(); renderHead(selectedChat()); renderRail(selectedChat()); }
+}, 1000);
 
 $('jiraOpen').onclick = () => {
   const j = state.jira;
@@ -1250,24 +2001,24 @@ $('cards').addEventListener('click', (e) => {
   render();
 });
 
+// ---------- members, and the team in full mode ----------
 const UNRECOVERABLE = 'If every member loses their keys (all their laptops), the team\'s data cannot be recovered.';
 
 let teamTask = null;
 const scope = () => (teamTask ? { task: teamTask } : {});
-async function openTeam(taskId = null, invite = false) {
+async function openTeam(taskId = null, focusInvite = false) {
   teamTask = taskId;
   $('teamError').textContent = '';
-  $('teamBody').innerHTML = '<div class="faint">Loading…</div>';
+  $('teamBody').innerHTML = '<div class="skel-row"><span class="skel" style="width:40%;height:20px"></span><span class="skel" style="width:70%"></span><span class="skel" style="width:60%"></span></div>';
   $('teamDialog').showModal();
   await renderTeam();
-  if (invite && $('inviteForm')) { $('inviteForm').scrollIntoView({ block: 'center' }); $('inviteFor')?.focus(); }
+  if (focusInvite && $('inviteForm')) { $('inviteForm').scrollIntoView({ block: 'center' }); $('inviteFor')?.focus(); }
 }
 
 async function renderTeam() {
   if (teamTask) return renderTaskMembers();
-  const r = await fetch('/local/team');
-  const t = await r.json();
-  if (!r.ok) { $('teamBody').innerHTML = `<div class="warn">${esc(t.detail ?? 'cannot load the team')}</div>`; return; }
+  const t = await local('/local/team', null, 'GET');
+  if (!t) { $('teamBody').innerHTML = '<div class="warn">Cannot load the team.</div>'; return; }
   const when = (x) => `${day(x)} ${time(x)}`;
 
   const label = (m) => esc(m.name ?? m.id);
@@ -1300,11 +2051,9 @@ async function renderTeam() {
 }
 
 let verifyDevices = false;
-const initials = (name) => (name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 async function renderTaskMembers() {
-  const r = await fetch(`/local/team?${new URLSearchParams({ task: teamTask })}`);
-  const t = await r.json();
-  if (!r.ok) { $('teamBody').innerHTML = `<div class="warn">${esc(t.detail ?? 'cannot load the task')}</div>`; return; }
+  const t = await local(`/local/team?${new URLSearchParams({ task: teamTask })}`, null, 'GET');
+  if (!t) { $('teamBody').innerHTML = '<div class="warn">Cannot load this task\'s members.</div>'; return; }
   const label = (m) => esc(m.name ?? m.id);
   const unverified = t.members.flatMap((m) => m.devices).filter((d) => !d.trusted).length;
   const members = t.members.map((m) => {
@@ -1316,13 +2065,13 @@ async function renderTaskMembers() {
       <div class="mdev"><span class="ellipsis">${esc(d.label)}${d.thisDevice ? ' <span class="faint">this device</span>' : ''}</span>
         <span class="fp" title="Compare with what ${label(m)} sees on that device">${esc(d.fingerprint)}</span>
         <span class="mdev-end">${d.trusted ? '' : '<span class="warn">Not verified</span>'}${d.thisDevice || !(t.admin || m.id === t.me) ? '' : `<button type="button" class="link-btn" data-remove-device="${esc(d.id)}" data-label="${esc(d.label)}">Remove</button>`}</span></div>`).join('') : '';
-    return `<div class="mrow"><span class="avatar">${esc(initials(m.name))}</span>
-        <span class="mname ellipsis">${label(m)}${m.admin ? ' <span class="faint">Admin</span>' : ''}</span>
+    return `<div class="mrow"><span class="av" style="--hue:${hueOf(m.id)}">${esc(initials(m.name))}</span>
+        <span class="mname">${label(m)}${m.admin ? '<span class="faint">Admin</span>' : ''}</span>
         <span class="faint mcount">${plural(m.devices.length, 'device')}</span>
-        ${actions ? `<div class="menu mmenu"><button type="button" class="menu-btn icon-btn" title="Manage ${label(m)}">⋯</button><div class="menu-list">${actions}</div></div>` : '<span class="mmenu"></span>'}</div>${devices}`;
+        ${actions ? `<div class="menu mmenu"><button type="button" class="menu-btn icon-btn" aria-label="Manage ${label(m)}">⋯</button><div class="menu-list">${actions}</div></div>` : '<span class="mmenu"></span>'}</div>${devices}`;
   }).join('');
-  const invites = t.invites.map((i) => `<div class="mrow"><span class="mname ellipsis" style="${i.link ? "" : "grid-column: span 2"}">${i.email ? esc(i.email) : 'Invite link'} <span class="faint">expires ${day(i.expiresAt)} ${time(i.expiresAt)}</span></span>
-      ${i.link ? `<button type="button" class="link-btn" data-copy-invite="${esc(i.link)}">Copy link</button>` : ''}
+  const invites = t.invites.map((i) => `<div class="mrow inv"><span class="mname">${i.email ? esc(i.email) : 'Invite link'}<span class="faint">until ${day(i.expiresAt)} ${time(i.expiresAt)}</span></span>
+      ${i.link ? `<button type="button" class="link-btn" data-copy-invite="${esc(i.link)}">Copy link</button>` : '<span></span>'}
       <button type="button" class="link-btn" data-cancel-invite="${esc(i.id)}">Cancel</button></div>`).join('');
   $('teamBody').innerHTML = `
     <div class="view-title">${esc(task(teamTask)?.name ?? t.name)}</div>
@@ -1338,23 +2087,7 @@ async function renderTaskMembers() {
 
 const teamForms = () => `
   <form id="createTeamForm" class="task-add"><input id="createTeamName" placeholder="New team name" required style="flex:1"><button class="btn">Create team</button></form>
-  <div class="faint">${UNRECOVERABLE}</div>`;
-
-async function local(route, body, method = 'POST') {
-  let r, data = {};
-  try {
-    r = await fetch(route, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
-    data = await r.json().catch(() => ({}));
-  } catch {
-    r = null;  // the gateway stopped, or restarted on another port
-  }
-  const error = !r ? 'collab is not running at this address any more: run collab again to reopen it'
-    : r.ok ? '' : (typeof data.detail === 'string' ? data.detail : `request failed (${r.status})`);
-  $('error').textContent = error;
-  if ($('teamError')) $('teamError').textContent = error;
-  if (error && $('gateError')) $('gateError').textContent = error;
-  return r?.ok ? data : null;
-}
+  <div class="faint" style="margin-top:8px;font-size:13px">${UNRECOVERABLE}</div>`;
 
 $('teamOpen').onclick = () => openTeam();
 $('teamClose').onclick = () => $('teamDialog').close();
@@ -1362,8 +2095,8 @@ $('teamBody').onclick = async (e) => {
   const d = e.target.closest('button')?.dataset ?? {};
   if ('verify' in d) { verifyDevices = !verifyDevices; renderTeam(); return; }
   if (d.removeUser || d.removeDevice) {
-    const what = d.removeUser ? `Remove ${d.label} from the team?` : `Remove the device ${d.label}?`;
-    if (!(await confirmAction(what, 'A new team key is made for the remaining devices; the removed ones lose access now.', 'Remove'))) return;
+    const what = d.removeUser ? `Remove ${d.label} from the ${teamTask ? 'task' : 'team'}?` : `Remove the device ${d.label}?`;
+    if (!(await confirmAction(what, 'A new key is made for the remaining devices; the removed ones lose access now.', 'Remove'))) return;
     if (await local('/local/remove', { ...scope(), ...(d.removeUser ? { user: d.removeUser } : { device: d.removeDevice }) })) { await refresh(); renderTeam(); }
   } else if (d.adminUser) {
     if (await local('/local/admins', { ...scope(), user: d.adminUser, admin: Boolean(d.admin) })) renderTeam();
@@ -1382,7 +2115,8 @@ $('teamBody').onclick = async (e) => {
     const b = e.target.closest('button');
     await navigator.clipboard.writeText(d.copyInvite).catch(() => {});
     b.textContent = 'Copied';
-    setTimeout(() => { b.textContent = 'Copy link'; }, 1500);
+    b.classList.add('done');
+    setTimeout(() => { b.textContent = 'Copy link'; b.classList.remove('done'); }, 1600);
   } else if (d.cancelInvite) {
     if (await local(`/local/invites/${encodeURIComponent(d.cancelInvite)}?${new URLSearchParams(scope())}`, null, 'DELETE')) renderTeam();
   } else if (d.useTeam) {
@@ -1395,19 +2129,23 @@ document.addEventListener('submit', async (e) => {
     const inv = await local('/local/invites', { task: teamTask, for: $('inviteFor').value });
     if (!inv) return;
     await renderTeam();
-    $('inviteResult').innerHTML = `<div class="dialog-sub" style="margin-top:8px">Send this link yourself (collab does not send it), only to the person who should join: whoever uses it first joins the task. It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. ${inv.link.startsWith('http') ? 'They open it in a browser: it shows one line that installs collab and joins.' : `They paste it into Join with link, or run ${esc(state.cli ?? 'collab')} join.`}</div><div class="invite-link">${esc(inv.link)}</div>`;
+    const copied = await navigator.clipboard.writeText(inv.link).then(() => true, () => false);
+    $('inviteResult').innerHTML = `<div class="invite-made"><div class="invite-link"><span>${esc(inv.link)}</span><button class="btn small ${copied ? 'done' : ''}" type="button" data-copy-invite="${esc(inv.link)}">${copied ? 'Copied' : 'Copy link'}</button></div>
+      <div class="note">Send it yourself, only to the person who should join: whoever opens it first joins. It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. ${inv.link.startsWith('http') ? 'In a browser it shows one line that installs collab and joins.' : `They run ${esc(state.cli ?? 'collab')} join with it.`}</div></div>`;
   } else if (e.target.id === 'inviteForm') {
     e.preventDefault();
     const inv = await local('/local/invites', { email: $('inviteEmail').value });
     if (!inv) return;
     await renderTeam();
-    $('inviteResult').innerHTML = `<div class="dialog-sub" style="margin-top:8px">Send this link to ${esc(inv.email)} yourself (collab does not send it). It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. ${inv.link.startsWith('http') ? 'They open it in a browser: it shows one line that installs collab and joins.' : 'They paste it into Join, or run collab join.'}</div><div class="invite-link">${esc(inv.link)}</div>`;
+    $('inviteResult').innerHTML = `<div class="invite-made"><div class="invite-link"><span>${esc(inv.link)}</span><button class="btn small" type="button" data-copy-invite="${esc(inv.link)}">Copy link</button></div>
+      <div class="note">Send this link to ${esc(inv.email)} yourself (collab does not send it). It works once, until ${day(inv.expiresAt)} ${time(inv.expiresAt)}. ${inv.link.startsWith('http') ? 'They open it in a browser: it shows one line that installs collab and joins.' : 'They paste it into Join, or run collab join.'}</div></div>`;
   } else if (e.target.id === 'createTeamForm') {
     e.preventDefault();
     if (await local('/local/teams', { name: $('createTeamName').value })) { await refresh(); if ($('teamDialog').open) renderTeam(); }
   }
 });
 
+// ---------- new task and documents ----------
 // files and folders picked for a new task; a folder keeps its paths, without hidden files and installed dependencies
 let newTaskFiles = [];
 const SKIPPED = /(^|\/)(\.[^/]*|node_modules|__pycache__|venv|dist|build)(\/|$)/;
@@ -1425,8 +2163,14 @@ $('newTaskAddFiles').onclick = () => $('newTaskDocs').click();
 $('newTaskAddFolder').onclick = () => $('newTaskFolder').click();
 $('newTaskDocs').onchange = (e) => { addNewTaskFiles(e.target.files); e.target.value = ''; };
 $('newTaskFolder').onchange = (e) => { addNewTaskFiles(e.target.files); e.target.value = ''; };
-const openNewTask = () => {
-  $('newTaskError').textContent = $('newTaskDocList').textContent = ''; newTaskFiles = []; $('newTaskForm').reset(); $('newTaskDialog').showModal(); $('newTaskName').focus(); };
+function openNewTask() {
+  $('newTaskError').textContent = $('newTaskDocList').textContent = '';
+  newTaskFiles = [];
+  $('newTaskForm').reset();
+  $('newTaskMore').open = false;
+  $('newTaskDialog').showModal();
+  $('newTaskName').focus();
+}
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close-dialog]')) e.target.closest('dialog').close();
 });
@@ -1451,31 +2195,33 @@ async function addDocs(input) {
   input.value = '';
   if (!t || !files.length) return;
   const docs = await readDocs(files);
-  if (!docs.length) { $('error').textContent = 'nothing to add: hidden files and folders such as node_modules are left out'; return; }
-  if (await local(`/api/tasks/${encodeURIComponent(t.id)}/docs`, { docs })) await refresh();
+  if (!docs.length) { showError('Nothing to add: hidden files and folders such as node_modules are left out.'); return; }
+  if (await local(`/api/tasks/${encodeURIComponent(t.id)}/docs`, { docs })) {
+    await refresh();
+    toast(`<span class="tick">${icon('check')}</span>${docs.length === 1 ? `${esc(base(docs[0].name))} added. Ask AI reads it from now on.` : `${docs.length} documents added. Ask AI reads them from now on.`}`);
+  }
 }
 $('docFiles').onchange = (e) => addDocs(e.target);
 $('docFolder').onchange = (e) => addDocs(e.target);
 async function removeDoc(id, name) {
   const t = selectedChat();
-  if (!t || !confirm(`Remove ${name} from ${t.name}? Ask AI will no longer read it.`)) return;
+  if (!t || !(await confirmAction(`Remove ${base(name)}?`, `Ask AI stops reading it in ${t.name}.`, 'Remove'))) return;
   if (await local(`/api/tasks/${encodeURIComponent(t.id)}/docs/${encodeURIComponent(id)}`, null, 'DELETE')) await refresh();
 }
 $('newTaskForm').onsubmit = async (e) => {
   e.preventDefault();
   $('newTaskError').textContent = '';
+  $('newTaskCreate').disabled = true;
   const docs = await readDocs(newTaskFiles);
   const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value, repo: $('newTaskRepo').value, docs });
-  if (!created) { $('newTaskError').textContent = $('error').textContent; return; }
+  $('newTaskCreate').disabled = false;
+  if (!created) { $('newTaskError').textContent = lastError; return; }
   $('newTaskDialog').close();
   await refresh();
   selectChat(created.id);
 };
-$('chatHead').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-members]');
-  if (b) openTeam(b.dataset.members, !!b.dataset.invite);
-});
 
+// ---------- sign in ----------
 function showGate(kind, detail) {
   let gate = $('gate');
   if (!gate) {
@@ -1486,20 +2232,25 @@ function showGate(kind, detail) {
   }
   document.querySelectorAll('header, .view').forEach((x) => (x.hidden = true));
   gate.innerHTML = kind === 'signin' && detail?.lite
-    ? `<h1>Sign in to collab</h1><div class="muted">Your name is what your teammates see in the tasks you share.</div>
-       <form id="registerForm" class="task-add"><input id="registerName" placeholder="Your name" required style="flex:1" autocomplete="off"><button class="btn primary">Sign in</button></form><div id="gateError" class="warn"></div>`
+    ? `<div class="brand"><span class="brand-mark">›</span>collab</div><h1>Welcome to collab</h1><p>What should your teammates call you?</p>
+       <form id="registerForm" class="task-add"><input id="registerName" placeholder="Your name" required autocomplete="name" autofocus><button class="btn primary">Continue</button></form>
+       <div id="gateError" class="field-error"></div>
+       <p class="note">No email and no password: this laptop's keys are your account, and everything is encrypted here before it leaves.</p>`
     : kind === 'signin'
-    ? `<h1>Sign in to collab</h1><div class="muted">${esc(detail ?? '')}</div>
-       <div><button class="btn primary" type="button" id="signIn">Sign in with Atlassian</button></div><div id="gateError" class="warn"></div>`
-    : `<h1>Join or create a team</h1><div class="muted">Signed in as ${esc(state.me.name)} (${esc(state.me.email ?? '')}). Ask a teammate for an invite link, or create a team.</div>
-       ${teamForms()}<div id="gateError" class="warn"></div>`;
+    ? `<div class="brand"><span class="brand-mark">›</span>collab</div><h1>Sign in to collab</h1><p>${esc(detail ?? '')}</p>
+       <div><button class="btn primary" type="button" id="signIn">Sign in with Atlassian</button></div><div id="gateError" class="field-error"></div>`
+    : `<div class="brand"><span class="brand-mark">›</span>collab</div><h1>Join or create a team</h1><p>Signed in as ${esc(state.me.name)} (${esc(state.me.email ?? '')}). Ask a teammate for an invite link, or create a team.</p>
+       ${teamForms()}<div id="gateError" class="field-error"></div>`;
   const button = $('signIn');
   if (button) button.onclick = signIn;
   const form = $('registerForm');
-  if (form) form.onsubmit = async (e) => {
-    e.preventDefault();
-    if (await local('/local/register', { name: $('registerName').value })) await refresh();
-  };
+  if (form) {
+    $('registerName').focus();
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (await local('/local/register', { name: $('registerName').value })) await refresh();
+    };
+  }
 }
 function hideGate() {
   $('gate')?.remove();
@@ -1518,13 +2269,23 @@ async function signIn() {
   }
 }
 
+// the people rail sits beside the chat on wide screens, and is a drawer otherwise
+const docked = matchMedia('(min-width: 1181px)');
+const dock = () => { document.body.classList.toggle('docked', docked.matches); if (docked.matches) document.body.classList.remove('rail-open'); };
+docked.addEventListener('change', dock);
+dock();
+addEventListener('resize', grow, { passive: true });
+
 async function start() {
   await refresh();
-  if (!state?.team && !lite) return;
+  if (!state || (!state.team && !lite)) return;
   const linked = params.get('task');
   if (linked && myChats().some((t) => t.id === linked)) selectChat(linked);
-  else if (linked && task(linked)) { setView('tasks'); openTaskView(linked); }
-  else setView('chats');
+  else if (linked && task(linked) && !lite) { setView('tasks'); openTaskView(linked); }
+  else if (lite && matchMedia('(min-width: 861px)').matches && myChats().length) {
+    // wide screens open the most recent task; narrow ones start on the list
+    selectChat(myChats().sort((a, b) => lastAt(b) - lastAt(a))[0].id);
+  } else setView('chats');
 }
 start();
 connect();
