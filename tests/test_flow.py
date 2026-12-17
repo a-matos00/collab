@@ -484,6 +484,8 @@ def test_context_gap_between_loads_is_detected(world):
         assert first["lastEnd"] == 30 and first["chunks"] == 3
         await ben.call("GET", "/api/sessions/s1/context", params={"since": 2, "after": 20})
         await ben.call("GET", "/api/sessions/s1/context", params={"since": 2, "after": 10}, expect=409)
+        newest = await ben.call("GET", "/api/sessions/s1/context", params={"since": 2, "tail": "true"})
+        assert newest["data"] == "chunk 20\n" and newest["lastEnd"] == 30
 
     run(scenario())
 

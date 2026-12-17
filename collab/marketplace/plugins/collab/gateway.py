@@ -1831,12 +1831,15 @@ async def append_context(sid: str, request: Request):
 
 
 @app.get("/api/sessions/{sid}/context")
-async def get_context(sid: str, since: int = 0, after: int = 0):
+async def get_context(sid: str, since: int = 0, after: int = 0, tail: bool = False):
+    """tail: only the chunks from since on, wherever they start (the UI's "working on" line needs just the newest)."""
     s = await gw.get(f"/api/sessions/{sid}/context", params={"since": since})
     tid = s["team"]
     gw.session_team[sid] = tid
     await gw.team(tid)
     parts, end = [], after if s["since"] else 0
+    if tail and s["records"]:
+        end = s["records"][0]["o"]
     for r in s["records"]:
         if r["o"] != end:
             fail(409, "the conversation's chunks on the server have a gap")
