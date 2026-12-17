@@ -41,6 +41,10 @@ class Config:
     auth_url = "https://auth.atlassian.com"
     api_url = "https://api.atlassian.com"
     server_key = b""
+    # a lite server with its own certificate: the pin laptops check (invite links, the address) and the one curl
+    # checks in the install line; empty with a certificate authority's certificate
+    pin = ""
+    spki_pin = ""
     # a shared try-it-out server: people per team, and days a team may go unused before it is deleted (0: no limit)
     max_team_members = 0
     retention_days = 0
