@@ -16,8 +16,10 @@ RULES = [
                 r"Get-StoredCredential|\bkeyring\s+(?:get|del)\b|keyring\.get_password"), "the OS keychain"),
 ]
 COMMAND_RULES = [
-    (re.compile(r"(?:^|[\s;&|(`])(?:\S*/)?collab(?:\s+--profile\s+\S+)?\s+"
-                r"(?:invite|join|remove|team|login|logout|ui|setup|admin|leave|account)\b"), "a collab team command"),
+    # collab and collab-lite: commands that make invite links (invite, task new), sign in, or change the team
+    (re.compile(r"(?:^|[\s;&|(`])(?:\S*/)?collab(?:-lite)?(?:\s+--profile\s+\S+)?\s+"
+                r"(?:invite|join|remove|team|login|logout|ui|setup|admin|leave|account|task|name)\b"),
+     "a collab team command"),
 ]
 
 
