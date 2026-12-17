@@ -1426,11 +1426,17 @@ async def all_tasks_state(ids: list[str]) -> dict:
     out = {"me": me, "device": gw.device.id, "lite": True, "cli": local.CLI, "team": None, "teams": [],
            "users": {me["id"]: me}, "seen": [], "tasks": [], "sessions": {}, "notifications": [],
            "jira": {"connected": False, "hasToken": False}}
-    for tid in ids:
+
+    async def one(tid: str) -> dict | None:
         try:
-            data = await team_data(tid)
+            return await team_data(tid)
         except HTTPException as e:
             problem(f"task space {tid}: {e.detail}")
+            return None
+
+    # each task is a team of its own: read them all at once, not one round trip after the other
+    for data in await asyncio.gather(*(one(tid) for tid in ids)):
+        if data is None:
             continue
         out["users"] = {**data["users"], **out["users"]}
         out["seen"] = data["seen"]
