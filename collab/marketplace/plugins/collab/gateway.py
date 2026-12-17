@@ -578,6 +578,12 @@ def cookie_name() -> str:
     return f"collab_{gw.port}"
 
 
+@app.exception_handler(e2e.KeychainUnavailable)
+async def keychain_unreachable(_request: Request, e: e2e.KeychainUnavailable):
+    print(f"collab gateway: {e}", file=sys.stderr, flush=True)
+    return JSONResponse({"detail": f"the OS keychain is not reachable: unlock it, then run {local.CLI} status"}, 503)
+
+
 @app.middleware("http")
 async def protect(request: Request, call_next):
     hosts = {f"127.0.0.1:{gw.port}", f"localhost:{gw.port}"}

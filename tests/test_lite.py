@@ -405,6 +405,26 @@ def test_after_reconnecting_only_conversations_with_something_to_send_are_synced
     run(scenario())
 
 
+def test_an_unreachable_keychain_is_a_503_that_says_what_to_do(lite_world, monkeypatch):
+    async def scenario():
+        import keyring
+        ana = await laptop("Ana", lite_world)
+        await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+
+        def gone(*_args):  # what jeepney raises when the D-Bus session's socket is gone
+            raise FileNotFoundError(2, "No such file or directory")
+
+        backend = keyring.get_keyring()
+        for method in ("get_password", "set_password", "delete_password"):
+            monkeypatch.setattr(backend, method, gone)
+        ana.gw.teams.clear()  # the next read checks the task again, with its keys from the keychain
+        for method, route, body in (("GET", "/api/state", None), ("POST", "/local/name", {"name": "Ana B"})):
+            r = await ana.call(method, route, body, expect=503)
+            assert r["detail"] == f"the OS keychain is not reachable: unlock it, then run {local.CLI} status"
+
+    run(scenario())
+
+
 def test_http_only_on_this_machine():
     for url in ("http://localhost:4000", "http://127.0.0.1:4000", "https://collab.example.com",
                 "https://192.168.1.20:4000"):
