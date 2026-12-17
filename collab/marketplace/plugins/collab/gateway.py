@@ -110,6 +110,10 @@ class Gateway:
         self.granting = asyncio.Lock()
         self.asking: set[str] = set()
         self.background: set[asyncio.Task] = set()
+        # teams whose checked view is still the server's: read while the event stream was connected, and no change of
+        # the team was announced on it, nor made by this gateway, since. Those are not read again on each request.
+        self.current: set[str] = set()
+        self.changes = 0
 
 
     @property
@@ -121,10 +125,16 @@ class Gateway:
     async def api(self, method: str, route: str, **kwargs):
         self.me
         headers = {**kwargs.pop("headers", {}), "authorization": f"Bearer {self.session['token']}"}
+        changes_teams = method != "GET" and not route.startswith(KEEPS_TEAMS)
+        if changes_teams:
+            self.changed()
         try:
             r = await self.http.request(method, route, headers=headers, **kwargs)
         except httpx.HTTPError as e:
             fail(502, f"the collab server is not reachable: {e}")
+        finally:
+            if changes_teams:  # also views read while it ran may be from before it
+                self.changed()
         if r.status_code == 401:
             self.signed_out()
         if r.is_error:
@@ -141,9 +151,19 @@ class Gateway:
     async def post(self, route: str, body: dict | None = None, **kwargs):
         return (await self.api("POST", route, json=body, **kwargs)).json()
 
+    def changed(self, tid: str | None = None) -> None:
+        """A team (or, without tid, any team) changed: its view is read and checked again when next used. Views read
+        before this, but still on their way, are not taken as current either."""
+        self.changes += 1
+        if tid:
+            self.current.discard(tid)
+        else:
+            self.current.clear()
+
     def signed_out(self) -> None:
         self.session = None
         self.keychain.delete("session")
+        self.changed()
         self.teams.clear()
         self.states.clear()
         self.opened.clear()
@@ -156,8 +176,15 @@ class Gateway:
     def store_keys(self, tid: str, keys: dict[int, bytes]) -> None:
         self.keychain.set(f"team:{tid}", {str(v): e2e.b64e(k) for v, k in sorted(keys.items())})
 
-    async def team(self, tid: str, view: dict | None = None) -> dict:
+    async def team(self, tid: str, view: dict | None = None, read_at: int | None = None) -> dict:
+        """The team, checked: its keys and trusted devices from its whole history. The check runs again only when the
+        key version or the devices change. read_at: self.changes when `view` was requested from the server."""
         if view is None:
+            cached = self.teams.get(tid)
+            if cached and tid in self.current and self.connected.is_set():
+                await self.own_profile(tid, cached["view"])
+                return cached
+            read_at = self.changes
             view = next((v for v in await self.get("/api/teams") if v["id"] == tid), None)
             if view is None:
                 fail(404, "this device is not in that team")
@@ -167,6 +194,7 @@ class Gateway:
             cached["view"] = view
             self.open_view(tid, view)
             await self.own_profile(tid, view)
+            self.still_current(tid, read_at)
             return cached
         k = await self.get(f"/api/teams/{tid}/keys")
         if k["keyVersion"] != view["keyVersion"]:
@@ -194,7 +222,12 @@ class Gateway:
         self.open_view(tid, view)
         await self.own_profile(tid, view)
         self.note_changes(tid, view, roster)
+        self.still_current(tid, read_at)
         return self.teams[tid]
+
+    def still_current(self, tid: str, read_at: int | None) -> None:
+        if read_at is not None and read_at == self.changes and self.connected.is_set():
+            self.current.add(tid)
 
     def open_view(self, tid: str, view: dict) -> None:
         for uid, u in view["users"].items():
@@ -358,6 +391,8 @@ class Gateway:
 
 
 gw: "Gateway" = None
+# server routes whose changes leave every team's view (members, devices, keys, invites, profiles) as it was
+KEEPS_TEAMS = ("/api/sessions", "/api/tasks/", "/api/presence", "/api/seen", "/api/notifications/")
 
 
 def unit() -> str:
@@ -458,6 +493,7 @@ async def server_events() -> None:
                     continue
                 if r.is_error:
                     raise httpx.HTTPError(f"HTTP {r.status_code}")
+                gw.changed()  # changes made while it was not connected were not announced
                 gw.connected.set()
                 gw.reported = None
                 await push_presence()
@@ -470,17 +506,24 @@ async def server_events() -> None:
                     elif line.startswith("event:"):
                         event = line.removeprefix("event:").strip()
                     elif line.startswith("data:"):
-                        data = line.removeprefix("data:").strip()
-                        if event == "context":
-                            broadcast("context", data)
-                        else:
-                            broadcast("update")
-                            if gw.lite and gw.team_repos:
-                                in_background(grant_repo_access())
+                        server_event(event, line.removeprefix("data:").strip())
         except httpx.HTTPError as e:
             print(f"collab gateway: server events: {e}", file=sys.stderr, flush=True)
         gw.connected.clear()
+        gw.changed()
         await asyncio.sleep(RECONNECT_DELAY_SECONDS)
+
+
+def server_event(event: str, data: str) -> None:
+    """One event from the server: a conversation's new context, or a change of a team ("update:TEAM") or of the
+    member's teams ("update:")."""
+    if event == "context":
+        broadcast("context", data)
+        return
+    gw.changed(data.partition(":")[2] or None)
+    broadcast("update")
+    if gw.lite and gw.team_repos:
+        in_background(grant_repo_access())
 
 
 app = FastAPI()
@@ -537,10 +580,15 @@ async def status():
     teams = []
     if gw.session:
         with contextlib.suppress(HTTPException):
-            for v in await gw.get("/api/teams"):
+            read_at = gw.changes
+            views = await gw.get("/api/teams")
+
+            async def checked(v: dict) -> dict | None:
                 with contextlib.suppress(HTTPException):
-                    await gw.team(v["id"], v)
-                    teams.append({"id": v["id"], "name": gw.dec(v["id"], v["name"], "team", v["id"], "name")})
+                    await gw.team(v["id"], v, read_at)
+                    return {"id": v["id"], "name": gw.dec(v["id"], v["name"], "team", v["id"], "name")}
+
+            teams = [t for t in await asyncio.gather(*(checked(v) for v in views)) if t]
     return {"server": gw.server, "mode": "lite" if gw.lite else "full", "profile": local.PROFILE, "port": gw.port,
             "signedIn": bool(gw.session),
             "user": (gw.session or {}).get("user"), "device": gw.device.id if gw.device else None,
@@ -1294,8 +1342,9 @@ def strings(value) -> set[str]:
 async def server_state(tid: str) -> dict:
     while True:
         kept = gw.states.get(tid)
+        read_at = gw.changes
         s = await gw.get(f"/api/teams/{tid}/state", params={"since": kept["rev"] if kept else 0})
-        await gw.team(tid, s["team"])
+        await gw.team(tid, s["team"], read_at)
         kept = gw.states.get(tid)
         if s["since"] == 0 or (kept and kept["rev"] >= s["since"]):
             break

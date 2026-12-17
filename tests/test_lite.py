@@ -201,6 +201,66 @@ def test_lite_server_refuses_full_mode_requests(lite_world):
     run(scenario())
 
 
+def test_a_checked_task_is_read_again_only_after_the_server_announces_a_change(lite_world, monkeypatch):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        tid = task["team"]
+        await ben.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        reads = []
+        for x in (ana, ben):
+            real = x.gw.get
+
+            async def counted(route, real=real, **kwargs):
+                reads.append(route)
+                return await real(route, **kwargs)
+            monkeypatch.setattr(x.gw, "get", counted)
+
+        async def team_reads(x: Laptop) -> int:
+            reads.clear()
+            await x.gw.team(tid)
+            return reads.count("/api/teams")
+
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 1  # the event stream is not connected
+        ana.gw.connected.set()
+        ana.mod.server_event("message", "update:")  # as the stream starts
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 0
+        ana.mod.server_event("context", "some-conversation")  # a conversation's new context changes no team
+        assert await team_reads(ana) == 0
+        ana.mod.server_event("message", "update:someothertask")
+        assert await team_reads(ana) == 0
+        ana.mod.server_event("message", f"update:{tid}")
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 0
+
+        # a change this gateway makes itself is read back at once, without waiting for its event
+        made = await ana.call("POST", "/local/invites", {"task": task["id"]})
+        assert await team_reads(ana) == 1
+        assert any(i["link"] == made["link"] for i in (await ana.call("GET", "/local/team", params={"task": task["id"]}))["invites"])
+
+        # a view read before a change is not taken as current, even when it arrives after it
+        read_at = ana.gw.changes
+        ana.gw.changed(tid)
+        await ana.gw.team(tid, ana.gw.teams[tid]["view"], read_at)
+        assert tid not in ana.gw.current
+
+        # removed: the server tells Ben's device, whose next use of the task reads it again and is refused
+        ben.gw.connected.set()
+        ben.mod.server_event("message", "update:")
+        await ben.gw.team(tid)
+        assert tid in ben.gw.current
+        await ana.call("POST", "/local/remove", {"task": task["id"], "user": ben.gw.me["id"]})
+        assert await team_reads(ana) == 1 and ana.gw.teams[tid]["view"]["keyVersion"] == 2
+        ben.mod.server_event("message", "update:")
+        with pytest.raises(HTTPException):
+            await ben.gw.team(tid)
+
+        ana.gw.connected.clear()
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 1
+
+    run(scenario())
+
+
 def test_http_only_on_this_machine():
     for url in ("http://localhost:4000", "http://127.0.0.1:4000", "https://collab.example.com",
                 "https://192.168.1.20:4000"):
