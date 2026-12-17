@@ -224,9 +224,15 @@ def test_a_checked_task_is_read_again_only_after_the_server_announces_a_change(l
             return reads.count("/api/teams")
 
         assert await team_reads(ana) == 1 and await team_reads(ana) == 1  # the event stream is not connected
-        ana.gw.connected.set()
+        listen(ana)
         ana.mod.server_event("message", "update:")  # as the stream starts
         assert await team_reads(ana) == 1 and await team_reads(ana) == 0
+
+        # a stream that went silent (no keepalive) may have died without closing: nothing it would announce is trusted
+        ana.gw.heard -= ana.mod.STREAM_SILENCE_SECONDS + 1
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 1
+        ana.gw.heard = time.monotonic()  # heard again on the same connection: nothing announced was lost on the way
+        assert await team_reads(ana) == 0
         ana.mod.server_event("context", "some-conversation")  # a conversation's new context changes no team
         assert await team_reads(ana) == 0
         ana.mod.server_event("message", "update:someothertask")
@@ -246,7 +252,7 @@ def test_a_checked_task_is_read_again_only_after_the_server_announces_a_change(l
         assert tid not in ana.gw.current
 
         # removed: the server tells Ben's device, whose next use of the task reads it again and is refused
-        ben.gw.connected.set()
+        listen(ben)
         ben.mod.server_event("message", "update:")
         await ben.gw.team(tid)
         assert tid in ben.gw.current
@@ -259,7 +265,20 @@ def test_a_checked_task_is_read_again_only_after_the_server_announces_a_change(l
         ana.gw.connected.clear()
         assert await team_reads(ana) == 1 and await team_reads(ana) == 1
 
+        # signing in again, as another account or device, reuses no view checked before
+        listen(ana)
+        ana.mod.server_event("message", "update:")
+        assert await team_reads(ana) == 1 and await team_reads(ana) == 0
+        await ana.call("POST", "/local/register", {"name": "Ana"})
+        assert await team_reads(ana) == 1
+
     run(scenario())
+
+
+def listen(x: Laptop) -> None:
+    """As if the gateway's event stream had just connected and been heard from."""
+    x.gw.heard = time.monotonic()
+    x.gw.connected.set()
 
 
 def test_leaving_tells_the_members_other_devices_and_the_stream_sends_keepalives(lite_world, monkeypatch):

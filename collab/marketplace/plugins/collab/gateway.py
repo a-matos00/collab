@@ -39,6 +39,9 @@ STATIC = Path(__file__).parent / "static"
 SETTINGS_FILE = local.STATE / "settings.json"
 LOCK_FILE = local.STATE / "gateway.lock"
 RECONNECT_DELAY_SECONDS = 2
+# the server writes a keepalive on an idle event stream every 20 seconds: a stream silent for longer than this is taken
+# as dead (a NAT or proxy dropped it without closing it), so events may be missed and checked views are not trusted
+STREAM_SILENCE_SECONDS = 70
 NOTICES_KEPT = 200
 ROTATE_ATTEMPTS = 3
 INVITE_PREFIX = "collab-invite:"
@@ -114,6 +117,7 @@ class Gateway:
         # the team was announced on it, nor made by this gateway, since. Those are not read again on each request.
         self.current: set[str] = set()
         self.changes = 0
+        self.heard = 0.0  # time.monotonic() of the event stream's last line
 
 
     @property
@@ -181,7 +185,7 @@ class Gateway:
         key version or the devices change. read_at: self.changes when `view` was requested from the server."""
         if view is None:
             cached = self.teams.get(tid)
-            if cached and tid in self.current and self.connected.is_set():
+            if cached and tid in self.current and self.listening():
                 await self.own_profile(tid, cached["view"])
                 return cached
             read_at = self.changes
@@ -226,8 +230,14 @@ class Gateway:
         return self.teams[tid]
 
     def still_current(self, tid: str, read_at: int | None) -> None:
-        if read_at is not None and read_at == self.changes and self.connected.is_set():
+        if read_at is not None and read_at == self.changes and self.listening():
             self.current.add(tid)
+
+    def listening(self) -> bool:
+        """The event stream is connected and was heard from recently, so a change of a team would have been announced.
+        (A server without keepalives is heard from only when something changes: its views are then reused for a
+        while after an event, and otherwise read again, as before.)"""
+        return self.connected.is_set() and time.monotonic() - self.heard < STREAM_SILENCE_SECONDS
 
     def open_view(self, tid: str, view: dict) -> None:
         for uid, u in view["users"].items():
@@ -494,14 +504,25 @@ async def server_events() -> None:
                 if r.is_error:
                     raise httpx.HTTPError(f"HTTP {r.status_code}")
                 gw.changed()  # changes made while it was not connected were not announced
+                gw.heard = time.monotonic()
                 gw.connected.set()
                 gw.reported = None
                 await push_presence()
                 in_background(resume_asks())
                 sync_all()
-                event = "message"
-                async for line in r.aiter_lines():
-                    if not line:
+                event, keepalives, lines = "message", False, r.aiter_lines()
+                while True:
+                    try:
+                        # once the server has shown it sends keepalives, a silent stream is a dead one
+                        line = await asyncio.wait_for(anext(lines), STREAM_SILENCE_SECONDS if keepalives else None)
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError:
+                        raise httpx.ReadTimeout("no keepalive from the server; connecting again") from None
+                    gw.heard = time.monotonic()
+                    if line.startswith(":"):
+                        keepalives = True
+                    elif not line:
                         event = "message"
                     elif line.startswith("event:"):
                         event = line.removeprefix("event:").strip()
@@ -720,6 +741,7 @@ async def login_done(id: str = "", code: str = "", error: str = ""):
     gw.keychain.set("device", device.to_json())
     gw.device = device
     gw.session = {"token": result["token"], "user": result["user"]}
+    gw.changed()  # another account or device: no view checked before is reused
     gw.keychain.set("session", gw.session)
     gw.login.update(state="done")
     broadcast("update")
@@ -748,6 +770,7 @@ async def register(request: Request):
     gw.keychain.set("device", device.to_json())
     gw.device = device
     gw.session = {"token": result["token"], "user": {"id": result["user"]["id"], "name": name, "email": ""}}
+    gw.changed()  # another account or device: no view checked before is reused
     gw.keychain.set("session", gw.session)
     broadcast("update")
     return {"signedIn": True, "user": gw.session["user"]}
