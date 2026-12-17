@@ -8,6 +8,7 @@ import secrets
 import signal
 import ssl
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -15,8 +16,10 @@ import urllib.request
 from pathlib import Path
 
 GATEWAY_PORT = 4100
-GATEWAY_START_SECONDS = 60
-GATEWAY_POLL_SECONDS = 0.25
+# the first start also has uv fetch the gateway's packages
+GATEWAY_START_SECONDS = 120
+GATEWAY_STOP_SECONDS = 60
+GATEWAY_POLL_SECONDS = 0.05
 REQUEST_TIMEOUT_SECONDS = 30
 
 STATE_ROOT = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "collab"
@@ -35,6 +38,7 @@ CLI = {"default": "collab", "lite": "collab-lite"}.get(PROFILE, f"collab --profi
 STATE = STATE_ROOT / PROFILE
 CONFIG_FILE = STATE / "config.json"
 GATEWAY_FILE = STATE / "gateway.json"
+LOCK_FILE = STATE / "gateway.lock"  # held by the running gateway, as gateway.py takes it
 TOKEN_FILE = STATE / "local-token"
 LOG_FILE = STATE / "gateway.log"
 # links this device created, so they can be copied again until used; only readable by this user
@@ -254,14 +258,25 @@ def stop() -> None:
         os.kill(pid, signal.SIGTERM)
     except OSError:
         return
-    deadline = time.monotonic() + GATEWAY_START_SECONDS
+    deadline = time.monotonic() + GATEWAY_STOP_SECONDS
     while alive(base_url()) and time.monotonic() < deadline:
         time.sleep(GATEWAY_POLL_SECONDS)
     if alive(base_url()):
         raise GatewayError(f"the running collab gateway (process {pid}) did not stop")
 
 
+starting = threading.Lock()  # one start at a time in this process: the launcher starts it early, beside its questions
+
+
 def ensure() -> str:
+    base = base_url()
+    if alive(base):
+        return base
+    with starting:
+        return start()
+
+
+def start() -> str:
     base = base_url()
     if alive(base):
         return base
@@ -270,7 +285,7 @@ def ensure() -> str:
     private_dir()
     local_token()
     with LOG_FILE.open("a") as log:
-        start = log.tell()
+        begin = log.tell()
         proc = subprocess.Popen(["uv", "run", "--quiet", "--script", str(PLUGIN_DIR / "gateway.py")],
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
                                 env={**os.environ, "COLLAB_PROFILE": PROFILE})
@@ -279,11 +294,27 @@ def ensure() -> str:
         base = base_url()
         if alive(base):
             return base
-        if proc.poll() is not None:
-            # it stopped: say why at once instead of waiting out the deadline
-            raise GatewayError(f"the collab gateway stopped: {last_log_line(start)}")
+        if proc.poll() is not None and not gateway_starting():
+            # it stopped, and no other gateway is starting in its place: say why at once instead of waiting
+            raise GatewayError(f"the collab gateway stopped: {last_log_line(begin)}")
         time.sleep(GATEWAY_POLL_SECONDS)
     raise GatewayError(f"the collab gateway did not start; see {LOG_FILE}")
+
+
+def gateway_starting() -> bool:
+    """Whether a gateway holds this profile's lock: one started at the same time by another process (a Claude Code
+    hook), whose start the one that just stopped gave way to."""
+    import fcntl
+    try:
+        with LOCK_FILE.open("a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(f, fcntl.LOCK_UN)
+    except OSError:
+        pass
+    return False
 
 
 def last_log_line(start: int) -> str:

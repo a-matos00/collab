@@ -138,7 +138,9 @@ def main(argv: list[str] | None = None) -> None:
         fields["tls"] = "Let's Encrypt, through Caddy"
         print(f"Teammates join with an invite link, or set up with this address:\n  {CONFIG.public_url}", flush=True)
     elif tls_files:
-        pin = tls.fingerprint(Path(tls_files["ssl_certfile"]).read_text())
+        pem = Path(tls_files["ssl_certfile"]).read_text()
+        pin = CONFIG.pin = tls.fingerprint(pem)
+        CONFIG.spki_pin = tls.spki_pin(pem)
         fields["tls"] = "self-signed, pinned"
         fields["address"] = f"{CONFIG.public_url}?pin={pin}"
         print(f"Teammates join with an invite link, or set up with this address:\n  {CONFIG.public_url}?pin={pin}",

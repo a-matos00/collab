@@ -405,11 +405,20 @@ def test_a_new_project_folder_is_asked_once_for_its_task(answer, task, monkeypat
     monkeypatch.setattr(launcher, "call", gateway)
     monkeypatch.setattr(launcher, "interactive", lambda: True)
     monkeypatch.setattr(launcher, "started_task", None)
+    for name in ("created", "joined", "pending_invite"):
+        monkeypatch.setattr(launcher, name, None)
+    monkeypatch.setattr(launcher, "open_task_page", lambda task: False)
     monkeypatch.setattr("builtins.input", lambda _label: answer)
     launcher.choose_folder_task(tmp_path)
     assert gateway.folders == {str(tmp_path): task} and launcher.started_task == task
+    # the invite link comes at the end, just before Claude starts, so it is not lost among the questions
+    assert "abcdefghijkmnpqr" not in capsys.readouterr().out
+    launcher.welcome()
+    out = capsys.readouterr().out
     if task == "t3":
-        assert "https://collab.example.com/abcdefghijkmnpqr" in capsys.readouterr().out
+        assert "You're in. Payouts v2 is live." in out and "https://collab.example.com/abcdefghijkmnpqr" in out
+    else:
+        assert out == ""  # an existing task linked, or a private folder: nothing more to say
 
 
 def test_a_folder_linked_before_is_not_asked_again(monkeypatch, tmp_path):
@@ -463,9 +472,118 @@ def test_refresh_plugin_updates_an_old_plugin_once(monkeypatch):
     version = ["0.0.1"]
     monkeypatch.setattr(launcher, "claude", fake_claude)
     monkeypatch.setattr(local, "stop", lambda: stopped.append(1))
+    launcher.plugin_stamp().unlink(missing_ok=True)
     launcher.refresh_plugin()
     assert ("plugin", "update", launcher.PLUGIN) in [c[:3] for c in calls] and stopped == [1]
+    # once Claude Code has this version, later starts do not ask Claude Code again (a second each time)
     calls.clear()
     version[0] = launcher.plugin_version()
     launcher.refresh_plugin()
+    assert launcher.plugin_installed() and calls == [] and stopped == [1]
+    # a laptop updated before the stamp existed is asked once
+    launcher.plugin_stamp().unlink()
+    launcher.refresh_plugin()
+    launcher.refresh_plugin()
     assert calls == [("plugin", "details", launcher.PLUGIN)] and stopped == [1]
+
+
+def test_a_git_name_is_used_without_asking(monkeypatch, capsys):
+    import local
+    sent = []
+
+    def gateway(method, route, body=None, timeout=60):
+        sent.append((route, body))
+        if route == "/local/status":
+            return {"signedIn": False}
+        return {"user": {"id": "u1", "name": body["name"]}}
+
+    monkeypatch.setattr(launcher, "call", gateway)
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setattr(launcher, "interactive", lambda: False)  # no terminal needed: there is nothing to ask
+    monkeypatch.setattr(launcher, "git_name", lambda: "Ana Matos")
+    monkeypatch.setattr("builtins.input", lambda _label: pytest.fail("asked for a name git already has"))
+    launcher.login()
+    assert sent[-1] == ("/local/register", {"name": "Ana Matos"}) and "You are Ana Matos" in capsys.readouterr().out
+    monkeypatch.setattr(launcher, "git_name", lambda: None)
+    with pytest.raises(SystemExit, match="in a terminal"):
+        launcher.login()
+    monkeypatch.setattr(launcher, "interactive", lambda: True)
+    monkeypatch.setattr(launcher, "account_name", lambda: "am")
+    monkeypatch.setattr("builtins.input", lambda _label: "")  # Enter takes the suggestion
+    launcher.login()
+    assert sent[-1] == ("/local/register", {"name": "am"})
+
+
+def test_an_invite_for_a_server_with_its_own_certificate_is_one_line_to_paste(tmp_path, monkeypatch):
+    import local
+    from collab import https
+    from collab.server import tls
+
+    cert, _key, _made = tls.ensure_certificate(tmp_path, "192.168.1.20")
+    monkeypatch.setattr(local, "CERT_FILE", cert)
+    link = "collab-invite:https://192.168.1.20:4000/abc123?pin=" + "p" * 43 + "#" + "s" * 43
+    spki = https.spki_pin(cert.read_text())
+    assert launcher.invite_text(link) == (f"curl -fsSLk --pinnedpubkey sha256//{spki} "
+                                          f"https://192.168.1.20:4000/install.sh | sh -s -- '{link}'")
+    assert launcher.invite_text("https://collab.example.com/k7qx2mpa9wz3hfn4") == \
+        "https://collab.example.com/k7qx2mpa9wz3hfn4"
+
+
+def test_nothing_is_animated_or_copied_outside_a_terminal(capsys):
+    with launcher.spinning("Working"):
+        pass
+    assert launcher.copy_to_clipboard("secret") is False and capsys.readouterr().out == ""
+    job = launcher.Job(lambda: sys_exit("collab-lite: failed"))
+    with pytest.raises(SystemExit, match="failed"):
+        job.result()
+
+
+def sys_exit(message):
+    raise SystemExit(message)
+
+
+def test_status_says_in_one_look_whether_everything_works(monkeypatch, capsys):
+    import local
+    monkeypatch.setattr(local, "server_url", lambda: "https://collab.example.com")
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setattr(local, "alive", lambda base: True)
+    monkeypatch.setattr(local, "ensure", lambda: "http://127.0.0.1:4100")
+    state = {"/local/status": {"signedIn": True, "user": {"name": "Ana"}, "teams": [{"id": "t1", "name": "Refund flow"}]},
+             "/local/folder": {"known": True, "task": "t1", "name": "Refund flow"}}
+    monkeypatch.setattr(local, "call", lambda method, route, body=None, timeout=30: state[route.split("?")[0]])
+    monkeypatch.setattr(launcher, "check_server", lambda: (True, "https://collab.example.com", ""))
+    monkeypatch.setattr(launcher, "check_claude", lambda: (True, "2.1.90", ""))
+    monkeypatch.setattr(launcher, "check_github", lambda: (None, "gh not installed", ""))
+    launcher.show_status()
+    out = capsys.readouterr().out
+    assert "✓ Keychain" in out and "linked to Refund flow" in out and "Everything works." in out
+
+    def stopped():
+        raise local.GatewayError("collab gateway: no OS keychain is available")
+    monkeypatch.setattr(local, "ensure", stopped)
+    monkeypatch.setattr(launcher, "check_claude", lambda: (False, "2.0.1", "collab needs 2.1.80 or later: claude update"))
+    with pytest.raises(SystemExit):
+        launcher.show_status()
+    out = capsys.readouterr().out
+    assert "✗ Keychain" in out and "claude update" in out and "Not working: Gateway, Keychain, Claude Code." in out
+
+
+def test_help_and_version_do_not_start_anything(monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "prepare", lambda given=None: pytest.fail("help must not set anything up"))
+    for argv in (["collab-lite", "--help"], ["collab-lite", "--version"]):
+        monkeypatch.setattr("sys.argv", argv)
+        launcher.main_lite()
+    out = capsys.readouterr().out
+    assert "collab-lite invite" in out and "collab-lite status" in out and "(plugin " in out
+
+
+def test_agents_may_not_make_collab_lite_invites():
+    import json
+    import sys as system
+
+    from conftest import PLUGIN
+    for command, refused in (("collab-lite invite", True), ("collab-lite task new X", True),
+                             ("collab-lite status", False), ("collaborate invite", False)):
+        r = subprocess.run([system.executable, str(PLUGIN / "guard.py")], capture_output=True, text=True,
+                           check=True, input=json.dumps({"tool_input": {"command": command}}))
+        assert ("deny" in r.stdout) == refused, command

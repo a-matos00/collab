@@ -7,6 +7,8 @@ import os
 import ssl
 from pathlib import Path
 
+from collab.https import spki_pin  # noqa: F401 - the server's install line pins its certificate with it
+
 CERT_DAYS = 3650
 
 
