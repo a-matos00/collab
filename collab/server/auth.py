@@ -24,6 +24,7 @@ from .config import (
     RATE_LIMIT,
     RATE_WINDOW_SECONDS,
     SESSION_TOKEN_SECONDS,
+    TOKEN_REFRESH_SECONDS,
 )
 from .events import user_team_ids
 
@@ -73,37 +74,45 @@ async def caller(request: Request) -> Caller:
     token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
     if not token:
         raise HTTPException(401, "sign in again (collab login)")
-    now = time.time()
-    async with db.transaction() as conn:
-        t = await db.one(conn, sa.select(db.tokens).where(db.tokens.c.hash == token_hash(token)))
-        if not t or t["expires_at"] < now:
-            raise HTTPException(401, "sign in again (collab login)")
-        user = await db.one(conn, sa.select(db.users).where(db.users.c.id == t["user_id"]))
-        device = await db.one(conn, sa.select(db.devices).where(db.devices.c.id == t["device_id"]))
-        if not user or not device or device["revoked_at"]:
-            raise HTTPException(401, "this account or device can no longer use collab; sign in again")
-        await conn.execute(sa.update(db.tokens).where(db.tokens.c.hash == t["hash"])
-                           .values(expires_at=now + SESSION_TOKEN_SECONDS))
-    return Caller({"id": user["id"], "emailHash": user["email_hash"]}, device_view(device))
-
-
-async def get_team(conn: AsyncConnection, tid: str, lock: bool = False) -> dict:
-    query = sa.select(db.teams).where(db.teams.c.id == tid)
-    team = await db.one(conn, query.with_for_update() if lock else query)
-    if not team:
-        raise HTTPException(404, "team not found")
-    return team
+    now, hashed = time.time(), token_hash(token)
+    T, U, D = db.tokens.c, db.users.c, db.devices.c
+    async with db.read() as conn:
+        row = await db.one(conn, sa.select(T.expires_at, T.user_id, U.id.label("known_user"), U.email_hash,
+                                           D.id, D.user_id.label("device_user"), D.enc_pk, D.sign_pk, D.created_at,
+                                           D.revoked_at)
+                           .select_from(db.tokens.outerjoin(db.users, U.id == T.user_id)
+                                        .outerjoin(db.devices, D.id == T.device_id))
+                           .where(T.hash == hashed))
+    if not row or row["expires_at"] < now:
+        raise HTTPException(401, "sign in again (collab login)")
+    if not row["known_user"] or not row["id"] or row["revoked_at"]:
+        raise HTTPException(401, "this account or device can no longer use collab; sign in again")
+    if row["expires_at"] < now + SESSION_TOKEN_SECONDS - TOKEN_REFRESH_SECONDS:
+        # a session lasts SESSION_TOKEN_SECONDS after its last use; extending it at most once per TOKEN_REFRESH_SECONDS
+        # keeps a write, and SQLite's write lock, out of almost every request
+        async with db.transaction() as conn:
+            await conn.execute(sa.update(db.tokens).where(T.hash == hashed)
+                               .values(expires_at=now + SESSION_TOKEN_SECONDS))
+    device = {"id": row["id"], "user_id": row["device_user"], "enc_pk": row["enc_pk"], "sign_pk": row["sign_pk"],
+              "created_at": row["created_at"], "revoked_at": row["revoked_at"]}
+    return Caller({"id": row["user_id"], "emailHash": row["email_hash"]}, device_view(device))
 
 
 async def team_access(conn: AsyncConnection, tid: str, c: Caller, lock: bool = False) -> dict:
-    team = await get_team(conn, tid, lock)
-    member = await db.one(conn, sa.select(db.team_members.c.member).where(
-        db.team_members.c.team_id == tid, db.team_members.c.user_id == c.id))
-    device = await db.one(conn, sa.select(db.team_devices.c.removed_at).where(
-        db.team_devices.c.team_id == tid, db.team_devices.c.device_id == c.device["id"]))
-    if not member or not member["member"] or not device or device["removed_at"]:
+    """The team, when the caller is a member and their device is in it: one query."""
+    TM, TD = db.team_members.c, db.team_devices.c
+    query = (sa.select(db.teams, TM.member.label("_member"), TD.device_id.label("_device"),
+                       TD.removed_at.label("_removed"))
+             .select_from(db.teams.outerjoin(db.team_members, sa.and_(TM.team_id == db.teams.c.id, TM.user_id == c.id))
+                          .outerjoin(db.team_devices, sa.and_(TD.team_id == db.teams.c.id,
+                                                              TD.device_id == c.device["id"])))
+             .where(db.teams.c.id == tid))
+    row = await db.one(conn, query.with_for_update() if lock else query)
+    if not row:
+        raise HTTPException(404, "team not found")
+    if not row.pop("_member") or not row.pop("_device") or row.pop("_removed"):
         raise HTTPException(403, "this device is not in the team")
-    return team
+    return row
 
 
 def public_user(u: dict) -> dict:
@@ -306,6 +315,6 @@ async def logout(request: Request, c: Caller = Depends(caller)):
 
 @router.get("/api/me")
 async def me(c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         teams = await user_team_ids(conn, c.id)
     return {"user": public_user(c.user), "device": c.device["id"], "teams": teams}

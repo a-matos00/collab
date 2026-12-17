@@ -148,7 +148,7 @@ class PresenceIn(BaseModel):
 
 @router.post("/api/presence")
 async def report_presence(b: PresenceIn, c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         rows = await db.all_(conn, sa.select(S.id, S.team_id).where(S.id.in_(b.sessions), S.owner == c.id))
         teams = await user_team_ids(conn, c.id)
     own = {r["id"] for r in rows}
@@ -166,7 +166,7 @@ def context_info(s: dict) -> dict:
 
 @router.get("/api/sessions/{sid}/context/status")
 async def context_status(sid: str, c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         s = await own_session(conn, sid, c)
         tasks = list((await conn.execute(sa.select(db.task_agents.c.task_id)
                                          .where(db.task_agents.c.session_id == sid))).scalars())
@@ -220,7 +220,7 @@ async def append_context(sid: str, b: ContextIn, c: Caller = Depends(caller)):
 @router.get("/api/sessions/{sid}/context")
 async def get_context(sid: str, since: int = 0, c: Caller = Depends(caller)):
     ch = db.context_chunks.c
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         s = await get_session(conn, sid)
         await team_access(conn, s["team_id"], c)
         if not s["shared"] and c.id != s["owner"]:

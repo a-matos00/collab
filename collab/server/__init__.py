@@ -98,7 +98,7 @@ async def event_stream(c: Caller = Depends(caller)):
         finally:
             clients.pop(q, None)
             if c.device["id"] not in {d for _u, d in clients.values()} and presence.pop(c.device["id"], None):
-                async with db.transaction() as conn:
+                async with db.read() as conn:
                     teams_ = await user_team_ids(conn, c.id)
                 await notify(*teams_)
 

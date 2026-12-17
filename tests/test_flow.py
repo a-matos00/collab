@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.parse
 
 import httpx
@@ -457,6 +458,48 @@ def test_sign_in_started_elsewhere_gives_no_token(world):
         async with server_client() as s:
             r = await s.post("/auth/finish", json={"id": lid, "code": "guess"})
             assert r.status_code == 410
+
+    run(scenario())
+
+
+def test_a_session_lasts_from_its_last_use_and_is_extended_at_most_once_an_hour(world):
+    async def scenario():
+        ana = Laptop("ana", world)
+        await ana.login("code-ana")
+        tokens = server.db.tokens
+        headers = {"authorization": f"Bearer {ana.gw.session['token']}"}
+        lasting, hour = server.config.SESSION_TOKEN_SECONDS, server.config.TOKEN_REFRESH_SECONDS
+
+        async def me(expect: int = 200) -> float | None:
+            async with server_client() as s:
+                assert (await s.get("/api/me", headers=headers)).status_code == expect
+            found = await rows(sa.select(tokens.c.expires_at))
+            return found[0]["expires_at"] if found else None
+
+        recent = (await rows(sa.select(tokens.c.expires_at)))[0]["expires_at"] - 60
+        await sql(sa.update(tokens).values(expires_at=recent))
+        assert await me() == recent  # used within the hour: no write
+        await sql(sa.update(tokens).values(expires_at=time.time() + lasting - 2 * hour))
+        assert await me() > time.time() + lasting - 60  # older: 30 days from now again
+        await sql(sa.update(tokens).values(expires_at=time.time() - 1))
+        await me(expect=401)
+
+    run(scenario())
+
+
+def test_a_device_outside_the_team_is_refused_and_an_unknown_team_is_not_found(world):
+    async def scenario():
+        ana, ben, tid = await team_of_two(world)
+        cleo = Laptop("cleo", world)
+        await cleo.login("code-cleo")
+        async with server_client() as s:
+            for who, team, status in ((cleo, tid, 403), (ana, "nosuchteam", 404), (ben, tid, 200)):
+                r = await s.get(f"/api/teams/{team}/state", headers={"authorization": f"Bearer {who.gw.session['token']}"})
+                assert r.status_code == status, r.text
+        await ana.call("POST", "/local/remove", {"user": "acc-ben"})
+        async with server_client() as s:
+            r = await s.get(f"/api/teams/{tid}/keys", headers={"authorization": f"Bearer {ben.gw.session['token']}"})
+            assert r.status_code == 403
 
     run(scenario())
 

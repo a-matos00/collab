@@ -58,7 +58,7 @@ async def key_packages(conn: AsyncConnection, tid: str) -> list[dict]:
 
 @router.get("/api/teams")
 async def list_teams(c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         teams = await db.all_(conn, sa.select(db.teams).join(db.team_members, TM.team_id == db.teams.c.id)
                               .join(db.team_devices, TD.team_id == db.teams.c.id)
                               .where(TM.user_id == c.id, TM.member, TD.device_id == c.device["id"],
@@ -139,7 +139,7 @@ async def rename_team(tid: str, b: TeamNameIn, c: Caller = Depends(caller)):
 
 @router.get("/api/teams/{tid}/keys")
 async def team_keys(tid: str, c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         team = await team_access(conn, tid, c)
         recovery = (await conn.execute(sa.select(TD.recovery).where(TD.team_id == tid,
                                                                     TD.device_id == c.device["id"]))).scalar()
@@ -505,7 +505,7 @@ async def delete_account(c: Caller = Depends(caller)):
 @router.get("/api/teams/{tid}/state")
 async def team_state(tid: str, since: int = 0, c: Caller = Depends(caller)):
     n = db.notifications.c
-    async with db.transaction() as conn:
+    async with db.read() as conn:
         team = await team_access(conn, tid, c)
         since = since if 0 < since <= team["rev"] else 0
         notes = await db.all_(conn, sa.select(db.notifications).where(n.user_id == c.id, n.team_id == tid,
