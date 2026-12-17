@@ -297,11 +297,17 @@ class Sync:
         self.transcript, self.project = transcript, project
         self.state_path = STATE_DIR / f"{session}.json"
         self.state = load_state(self.state_path)
+        self.unshared = False
 
     def save(self) -> None:
         save_state(self.state_path, self.state)
 
     def run(self) -> None:
+        if self.continues():
+            # lite: nothing pauses a conversation, so a sync that goes on from where the last one ended needs no status
+            # first; when the server disagrees it answers 409, and the status is read as usual
+            if self.upload():
+                return
         for _ in range(2):
             status, info = request("GET", f"/api/sessions/{self.session}/context/status")
             if status == 404 or (status == 200 and not info.get("shared")):
@@ -315,6 +321,18 @@ class Sync:
             if self.upload():
                 return
         raise RuntimeError("upload conflict persists; retrying at the next sync")
+
+    def continues(self) -> bool:
+        """The last upload ended where this one starts, written in this format, and the transcript up to there is
+        unchanged."""
+        st = self.state
+        if not local.lite() or not st.get("offset") or st.get("format") != FORMAT or not st.get("hash"):
+            return False
+        try:
+            size = self.transcript.stat().st_size
+        except OSError:
+            return False
+        return st["offset"] <= size and prefix_hash(self.transcript, st["offset"]) == st["hash"]
 
     def resume_point(self, server: dict) -> None:
         generation, offset = self.state.get("generation", 0), self.state.get("offset", 0)
@@ -343,6 +361,8 @@ class Sync:
             end, raw = complete_end(self.transcript, 0)
         tools = dict(self.state.get("tools") or {})
         code = self.code()
+        if offset and end == offset and code == self.state.get("code") and self.state.get("format") == FORMAT:
+            return True  # nothing new since the last upload: no empty chunk for the server and every teammate
         body = {
             "generation": self.state["generation"], "offset": offset, "end": end,
             "data": conversation_lines(raw, tools), "format": FORMAT, **(code or {"commit": None}),
@@ -355,7 +375,7 @@ class Sync:
             return True
         if status != 200:
             raise RuntimeError(f"upload: HTTP {status} {info.get('detail', '')}")
-        self.state.update(offset=end, hash=prefix_hash(self.transcript, end), tools=tools)
+        self.state.update(offset=end, hash=prefix_hash(self.transcript, end), tools=tools, code=code, format=FORMAT)
         title = custom_title(raw)
         if title and title != self.state.get("title"):
             status, _info = request("POST", f"/api/sessions/{self.session}/name", {"name": title})
@@ -395,6 +415,7 @@ class Sync:
         self.save()
 
     def stopped(self) -> None:
+        self.unshared = True
         self.drop_mirror()
         if self.state:
             self.state_path.unlink(missing_ok=True)

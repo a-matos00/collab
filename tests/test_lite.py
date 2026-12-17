@@ -376,6 +376,35 @@ def test_a_tasks_state_is_read_again_only_after_a_change_and_its_details_only_on
     run(scenario())
 
 
+def test_after_reconnecting_only_conversations_with_something_to_send_are_synced(lite_world, monkeypatch):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        monkeypatch.setattr(ana.mod.sync, "STATE_DIR", lite_world / "sync")
+        (lite_world / "sync").mkdir()
+        for sid, size, offset, info in (
+                ("open", 10, 10, {"open": True}),
+                ("grew", 20, 10, {}),
+                ("done", 10, 10, {}),
+                ("linked-never-sent", 10, None, {"linked": True}),
+                ("unshared", 10, None, {"linked": True, "unshared": True}),
+                ("private", 10, None, {})):
+            transcript = lite_world / f"{sid}.jsonl"
+            transcript.write_bytes(b"x" * size)
+            ana.gw.local_sessions[sid] = {"transcript": str(transcript), **info}
+            if offset is not None:
+                (lite_world / "sync" / f"{sid}.json").write_text(json.dumps({"offset": offset}))
+        synced = []
+
+        async def fake_sync(sid, last_message=None):
+            synced.append(sid)
+        monkeypatch.setattr(ana.mod, "sync_session", fake_sync)
+        ana.mod.sync_all()
+        await asyncio.sleep(0)
+        assert sorted(synced) == ["grew", "linked-never-sent", "open"]
+
+    run(scenario())
+
+
 def test_http_only_on_this_machine():
     for url in ("http://localhost:4000", "http://127.0.0.1:4000", "https://collab.example.com",
                 "https://192.168.1.20:4000"):

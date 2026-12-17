@@ -1699,6 +1699,7 @@ async def share_session(request: Request):
         "id": sid, "team": tid, "name": gw.enc(tid, name, "session", sid, "name"),
         "folder": gw.enc(tid, b["folder"], "session", sid, "folder") if b.get("folder") else None,
         "notice": gw.notice(tid, "agent", None, f"{gw.me['name']} shared context {name}")})
+    remember_session(sid, linked=True, unshared=False)
     await push_presence(again=True)
     in_background(sync_session(sid))
     broadcast("update")
@@ -1786,7 +1787,7 @@ async def link_task(sid: str, tid: str, task: str, name: str, folder: str | None
         # Claude Code reopened in the same project is the same agent to teammates: no second "works on" notice
         "notice": None if again else gw.notice(tid, "agent", task, f"{gw.me['name']}'s context {name} is linked to {shown}")})
     gw.session_team[sid] = tid
-    remember_session(sid, linked=True)
+    remember_session(sid, linked=True, unshared=False)
     if folder and gw.lite:
         remember_folder(folder, task)
     await push_presence(again=True)
@@ -1850,7 +1851,7 @@ async def prompt_gate(request: Request):
     try:
         status = await gw.get(f"/api/sessions/{sid}/context/status")
         if status.get("shared") and status.get("tasks"):
-            remember_session(sid, linked=True)
+            remember_session(sid, linked=True, unshared=False)
             return {"block": False}
     except HTTPException as e:
         if e.status_code != 404:
@@ -2187,18 +2188,34 @@ async def sync_session(sid: str, last_message: str | None = None) -> None:
         return
     user = {"id": gw.me["id"], "name": gw.me["name"]}
 
-    def work() -> None:
+    def work() -> bool:
         transcript = Path(info["transcript"])
         if last_message:
             sync.wait_for_final_message(transcript, last_message)
-        sync.run_locked(sync.Sync(user, sid, transcript, Path(info["project"])))
+        s = sync.Sync(user, sid, transcript, Path(info["project"]))
+        sync.run_locked(s)
+        return s.unshared
 
-    await asyncio.to_thread(work)
+    if await asyncio.to_thread(work):
+        remember_session(sid, unshared=True)  # a sync after reconnecting need not ask about it again
 
 
 def sync_all() -> None:
-    for sid in list(gw.local_sessions):
-        in_background(sync_session(sid))
+    """After (re)connecting: what the conversations wrote while the server could not be reached. A closed one whose
+    transcript ends where its last upload ended has nothing to send, nor one that was never linked or shared."""
+    for sid, info in list(gw.local_sessions.items()):
+        if info.get("open") or behind(sid, info):
+            in_background(sync_session(sid))
+
+
+def behind(sid: str, info: dict) -> bool:
+    state = sync.load_state(sync.STATE_DIR / f"{sid}.json")
+    if not state.get("offset"):
+        return bool(info.get("linked")) and not info.get("unshared")
+    try:
+        return Path(info.get("transcript") or "").stat().st_size != state["offset"]
+    except OSError:
+        return False
 
 
 async def link_pending(sid: str) -> None:
