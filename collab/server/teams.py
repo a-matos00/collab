@@ -34,20 +34,33 @@ async def team_devices(conn: AsyncConnection, tid: str) -> list[dict]:
 
 
 async def team_view(conn: AsyncConnection, team: dict) -> dict:
-    tid, now = team["id"], time.time()
-    everyone = await db.all_(conn, sa.select(db.team_members).where(TM.team_id == tid)
-                             .order_by(TM.joined_at, TM.user_id))
-    invites = await db.all_(conn, sa.select(db.invites).where(I.team_id == tid, I.expires_at > now)
-                            .order_by(I.created_at))
-    return {
-        "id": tid, "name": team["name"], "createdBy": team["created_by"], "createdAt": team["created_at"],
-        "keyVersion": team["key_version"], "members": [m["user_id"] for m in everyone if m["member"]],
-        "admins": [m["user_id"] for m in everyone if m["member"] and m["admin"]],
-        "users": {m["user_id"]: {"id": m["user_id"], "profile": m["profile"]} for m in everyone},
-        "devices": [device_view(d) for d in await team_devices(conn, tid)],
+    return (await team_views(conn, [team]))[0]
+
+
+async def team_views(conn: AsyncConnection, teams: list[dict]) -> list[dict]:
+    """The views of several teams, with three queries in all rather than three per team."""
+    ids, now = [t["id"] for t in teams], time.time()
+    everyone, devices, invites = ({tid: [] for tid in ids} for _ in range(3))
+    if not ids:
+        return []
+    for m in await db.all_(conn, sa.select(db.team_members).where(TM.team_id.in_(ids))
+                           .order_by(TM.joined_at, TM.user_id)):
+        everyone[m["team_id"]].append(m)
+    for d in await db.all_(conn, sa.select(db.team_devices).where(TD.team_id.in_(ids))
+                           .order_by(TD.added_at, TD.device_id)):
+        devices[d["team_id"]].append(d)
+    for i in await db.all_(conn, sa.select(db.invites).where(I.team_id.in_(ids), I.expires_at > now)
+                           .order_by(I.created_at)):
+        invites[i["team_id"]].append(i)
+    return [{
+        "id": t["id"], "name": t["name"], "createdBy": t["created_by"], "createdAt": t["created_at"],
+        "keyVersion": t["key_version"], "members": [m["user_id"] for m in everyone[t["id"]] if m["member"]],
+        "admins": [m["user_id"] for m in everyone[t["id"]] if m["member"] and m["admin"]],
+        "users": {m["user_id"]: {"id": m["user_id"], "profile": m["profile"]} for m in everyone[t["id"]]},
+        "devices": [device_view(d) for d in devices[t["id"]]],
         "invites": [{"id": i["id"], "emailSeal": i["email_seal"], "by": i["by"], "createdAt": i["created_at"],
-                     "expiresAt": i["expires_at"]} for i in invites],
-    }
+                     "expiresAt": i["expires_at"]} for i in invites[t["id"]]],
+    } for t in teams]
 
 
 async def key_packages(conn: AsyncConnection, tid: str) -> list[dict]:
@@ -64,7 +77,7 @@ async def list_teams(c: Caller = Depends(caller)):
                               .where(TM.user_id == c.id, TM.member, TD.device_id == c.device["id"],
                                      TD.removed_at.is_(None))
                               .order_by(db.teams.c.created_at))
-        return [await team_view(conn, t) for t in teams]
+        return await team_views(conn, teams)
 
 
 class RecoveryIn(BaseModel):
