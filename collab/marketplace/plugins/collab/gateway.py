@@ -296,6 +296,8 @@ class Gateway:
                 return users.get(uid, {}).get("name", uid)
 
             had = {devices[d]["user"] for d in before if d in devices}
+            # lite: each task is a team of its own, so the notice names the task (a developer has several)
+            where = self.dec(tid, view["name"], "team", tid, "name") if self.lite else "the team"
             texts = []
             for did in sorted(set(now) - set(before)):
                 user, label = roster[did]["user"], labels.get(did, did)
@@ -304,11 +306,11 @@ class Gateway:
                 elif user in had:
                     texts.append(f"{name(user)} added a device ({label})")
                 else:
-                    texts.append(f"{name(user)} joined the {unit()}")
+                    texts.append(f"{name(user)} joined {where}")
             for did in sorted(set(before) - set(now)):
                 if did in devices:
-                    texts.append(f"{name(devices[did]['user'])}'s device ({labels.get(did, did)}) was removed from the "
-                                 f"{unit()}")
+                    texts.append(f"{name(devices[did]['user'])}'s device ({labels.get(did, did)}) was removed from "
+                                 f"{where}")
             notices = s.get("notices", {})
             notices[tid] = (notices.get(tid, []) + [
                 {"id": f"local-{e2e.new_id()}", "kind": "team", "task": None, "count": 1, "at": time.time(),
@@ -1486,7 +1488,10 @@ async def team_data(tid: str) -> dict:
         "users": v["users"], "seen": s["seen"],
         "tasks": [task_out(tid, x) for x in s["tasks"]],
         "sessions": sessions,
-        "notifications": [notification_out(tid, n) for n in notices] + settings().get("notices", {}).get(tid, []),
+        "notifications": [notification_out(tid, n) for n in notices] + [
+            # lite: the team's notices belong to its one task, so clicking one opens it
+            {**n, "task": n["task"] or (s["tasks"][0]["id"] if gw.lite and len(s["tasks"]) == 1 else None)}
+            for n in settings().get("notices", {}).get(tid, [])],
         "jira": jira_view(tid, s["jira"]),
     }
 
