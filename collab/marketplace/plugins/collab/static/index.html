@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#07080d">
 <title>collab</title>
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
@@ -240,7 +241,7 @@
   .msg.pending { opacity: .55; }
   .msg.failed .text { color: var(--muted); }
   .msg-fail { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 12px; color: var(--danger-text); }
-  .msg-fail .link-btn { font-size: 12px; }
+  .msg-fail .link-btn { font-size: 12px; white-space: nowrap; }
   .enter { animation: msg-in var(--t3) var(--ease) both; }
   .msg.mine.enter { animation-name: msg-in-mine; }
 
@@ -897,6 +898,14 @@ let showArchived = false;
 const visible = (t) => showArchived || !t.archived;
 const myChats = () => state.tasks.filter((t) => t.members.includes(me) && visible(t));
 const selectedChat = () => myChats().find((t) => t.id === selected);
+const newestChat = () => myChats().sort((a, b) => lastAt(b) - lastAt(a))[0];
+const wide = matchMedia('(min-width: 861px)');
+// a wide screen always shows a task: the newest when none is open (the first one joined or made elsewhere, or after
+// leaving the open one); a narrow one shows the list instead
+function showNewest() {
+  if (lite && state && wide.matches && !selectedChat() && myChats().length) selectChat(newestChat().id);
+}
+wide.addEventListener('change', showNewest);
 const uname = (id) => state?.users[id]?.name ?? id ?? '';
 const seen = (id) => (state.seen ?? []).includes(id);
 const markSeen = (ids) => ids.length && post('/api/seen', { ids });
@@ -1248,7 +1257,7 @@ $('chat').addEventListener('click', (e) => {
   const d = e.target.closest('button')?.dataset ?? {};
   const t = selectedChat();
   if (d.earlier) showEarlier(d.earlier);
-  else if (d.invite) invite();
+  else if ('invite' in d) invite();
   else if (t && d.retry) { const p = pending[t.id]?.find((x) => x.lid === Number(d.retry)); if (p) deliver(t.id, p); }
   else if (t && d.discard) { pending[t.id] = pending[t.id].filter((x) => x.lid !== Number(d.discard)); render(); }
   else if (t && d.askAgain) {
@@ -1806,6 +1815,7 @@ function refresh() {
       ? `Some team data failed its checks and is not shown (changed on the server or written outside the team): ${state.warnings.join('; ')}` : '';
     noticeJoins();
     render();
+    showNewest();
   })();
   return latestRefresh;
 }
@@ -2282,10 +2292,7 @@ async function start() {
   const linked = params.get('task');
   if (linked && myChats().some((t) => t.id === linked)) selectChat(linked);
   else if (linked && task(linked) && !lite) { setView('tasks'); openTaskView(linked); }
-  else if (lite && matchMedia('(min-width: 861px)').matches && myChats().length) {
-    // wide screens open the most recent task; narrow ones start on the list
-    selectChat(myChats().sort((a, b) => lastAt(b) - lastAt(a))[0].id);
-  } else setView('chats');
+  else if (!selectedChat()) setView('chats');  // wide screens opened the newest task in refresh; narrow ones start on the list
 }
 start();
 connect();
