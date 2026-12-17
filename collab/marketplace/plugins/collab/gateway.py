@@ -2076,7 +2076,7 @@ async def ask(tid: str, task: str, question: str, asker: str) -> str:
             ctx = None
         return await fresh.agent_material(s, sid, ctx, repos, share)
 
-    raw = gw.states[tid]["tasks"].get(task) or {}  # as team_state just read it
+    raw = gw.states.get(tid, {}).get("tasks", {}).get(task) or {}  # as team_data just read it
     details = task_details(tid, raw)
     task_docs = await all_docs(tid, raw) if raw else []
     docs = fresh.docs_text(task_docs)
