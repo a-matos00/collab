@@ -1,3 +1,4 @@
+import asyncio
 import base64
 from pathlib import Path
 import os
@@ -257,6 +258,34 @@ def test_a_checked_task_is_read_again_only_after_the_server_announces_a_change(l
 
         ana.gw.connected.clear()
         assert await team_reads(ana) == 1 and await team_reads(ana) == 1
+
+    run(scenario())
+
+
+def test_leaving_tells_the_members_other_devices_and_the_stream_sends_keepalives(lite_world, monkeypatch):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        tid = task["team"]
+        await ben.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        # a queue standing for each one's event stream (a second device of Ben's would be told the same way)
+        queues = {}
+        for x in (ana, ben):
+            q = queues[x.name] = asyncio.Queue()
+            server.events.clients[q] = (x.gw.me["id"], x.gw.device.id)
+        await ben.call("POST", "/local/leave", {"task": task["id"]})
+        told = {name: [q.get_nowait() for _ in range(q.qsize())] for name, q in queues.items()}
+        assert "update:" in told["ben"] and f"update:{tid}" in told["ana"]
+        for q in queues.values():
+            server.events.clients.pop(q)
+
+        monkeypatch.setattr(server, "KEEPALIVE_SECONDS", 0.01)
+        response = await server.event_stream(server.auth.Caller({"id": ana.gw.me["id"]}, {"id": ana.gw.device.id}))
+        stream = response.body_iterator
+        assert await anext(stream) == "data: update:\n\n"
+        assert await anext(stream) == ": keepalive\n\n"
+        await stream.aclose()
 
     run(scenario())
 

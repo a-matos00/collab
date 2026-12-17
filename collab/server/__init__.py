@@ -17,6 +17,9 @@ from .config import CONFIG, DATA_DIR, DEFAULT_PORT
 from .events import CLOSE, clients, notify, presence, user_team_ids
 
 EXPIRE_SECONDS = 60
+# a comment line on an idle event stream: the gateway notices a connection that died silently (a NAT or proxy dropping
+# it) by the missing keepalives, and connects again rather than wait for events that never come
+KEEPALIVE_SECONDS = 20
 UNUSED_TEAMS_SECONDS = 3600
 
 
@@ -88,7 +91,11 @@ async def event_stream(c: Caller = Depends(caller)):
         try:
             yield "data: update:\n\n"
             while True:
-                event = await q.get()
+                try:
+                    event = await asyncio.wait_for(q.get(), KEEPALIVE_SECONDS)
+                except TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
                 if event == CLOSE:
                     return
                 if event.startswith("context:"):

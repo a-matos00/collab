@@ -426,6 +426,7 @@ async def leave_team(tid: str, c: Caller = Depends(caller)):
         await team_access(conn, tid, c, lock=True)
         await leave(conn, tid, c.id)
     await notify(tid)
+    tell_users([c.id])  # the member's other devices, no longer told about the team, forget what they knew of it
     return {"left": True}
 
 
