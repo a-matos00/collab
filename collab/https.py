@@ -3,6 +3,7 @@ against the hashes below) answers on ports 443 and 80, gets a Let's Encrypt cert
 (a domain, or a bare public IP address: Let's Encrypt gives those 6-day certificates, which Caddy renews by itself)
 and passes requests to the collab server on 127.0.0.1. Short invite links need such a certificate."""
 import atexit
+import base64
 import hashlib
 import io
 import ipaddress
@@ -46,13 +47,14 @@ def target() -> str:
     return f"{system}_{machine}"
 
 
-def caddy(data_dir: Path) -> Path:
+def caddy(data_dir: Path, quiet: bool = False) -> Path:
     """Caddy's binary in the server's data directory, downloaded and checked on first use."""
     path = data_dir / f"caddy-{CADDY_VERSION}"
     if path.exists():
         return path
     t = target()
-    print(f"Downloading Caddy {CADDY_VERSION} (gets and renews the server's certificate)…", flush=True)
+    if not quiet:
+        print(f"Downloading Caddy {CADDY_VERSION} (gets and renews the server's certificate)…", flush=True)
     with urllib.request.urlopen(CADDY_URL.format(v=CADDY_VERSION, target=t), timeout=120) as r:
         archive = r.read()
     if hashlib.sha512(archive).hexdigest() != CADDY_SHA512[t]:
@@ -65,6 +67,17 @@ def caddy(data_dir: Path) -> Path:
     tmp.chmod(0o755)
     tmp.replace(path)
     return path
+
+
+def spki_pin(pem: str) -> str:
+    """A certificate as curl pins it (--pinnedpubkey sha256//…): SHA-256 of its public key, in base64. The install
+    line of a server with its own certificate checks it, so it needs no certificate authority."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    key = x509.load_pem_x509_certificate(pem.encode()).public_key()
+    spki = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return base64.b64encode(hashlib.sha256(spki).digest()).decode()
 
 
 def public_ip() -> str | None:

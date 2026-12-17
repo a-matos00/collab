@@ -7,6 +7,8 @@ import os
 import ssl
 from pathlib import Path
 
+from collab.https import spki_pin  # noqa: F401 - the server's install line pins its certificate with it
+
 CERT_DAYS = 3650
 
 
@@ -14,17 +16,6 @@ def fingerprint(pem: str) -> str:
     """The pin laptops check: SHA-256 of the certificate, base64url without padding."""
     digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
-
-
-def spki_pin(pem: str) -> str:
-    """The same certificate as curl pins it (--pinnedpubkey sha256//…): SHA-256 of its public key, in base64. The
-    install line of a server with its own certificate checks it, so it needs no certificate authority."""
-    from cryptography import x509
-    from cryptography.hazmat.primitives import serialization
-
-    key = x509.load_pem_x509_certificate(pem.encode()).public_key()
-    spki = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-    return base64.b64encode(hashlib.sha256(spki).digest()).decode()
 
 
 def _write_private(path: Path, data: bytes) -> None:
