@@ -309,6 +309,73 @@ def test_leaving_tells_the_members_other_devices_and_the_stream_sends_keepalives
     run(scenario())
 
 
+def test_a_tasks_state_is_read_again_only_after_a_change_and_its_details_only_once(lite_world, monkeypatch):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        ben = await laptop("Ben", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow", "docs": [{"name": "spec.md", "text": "s" * 5000}]})
+        tid = task["team"]
+        await ben.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        stream = asyncio.Queue()  # Ben's event stream
+        server.events.clients[stream] = (ben.gw.me["id"], ben.gw.device.id)
+        reads, answers = [], []
+        real = ben.gw.get
+
+        async def counted(route, **kwargs):
+            reads.append(route)
+            answer = await real(route, **kwargs)
+            answers.append(answer)
+            return answer
+        monkeypatch.setattr(ben.gw, "get", counted)
+
+        def deliver():
+            while not stream.empty():
+                event = stream.get_nowait()
+                if event.startswith("context:"):
+                    ben.mod.server_event("context", event.removeprefix("context:"))
+                else:
+                    ben.mod.server_event("message", event)
+
+        async def state_reads() -> tuple[int, dict]:
+            deliver()
+            reads.clear()
+            state = await ben.call("GET", "/api/state")
+            return len([r for r in reads if r.startswith("/api/teams")]), next(t for t in state["tasks"] if t["id"] == task["id"])
+
+        assert (await state_reads())[0] >= 2 and (await state_reads())[0] >= 2  # the event stream is not connected
+        listen(ben)
+        ben.mod.server_event("message", "update:")
+        assert (await state_reads())[0] == 2  # the list of tasks and the task's state
+        await state_reads()  # reporting the open conversations (presence) on the first read is announced too
+        assert (await state_reads())[0] == 0
+
+        await ana.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "refunds go through the ledger"})
+        n, t = await state_reads()
+        assert n == 1 and t["chat"]["entries"][-1]["text"] == "refunds go through the ledger"
+        # the task's details (with its document) came once; later reads leave them out, and the task keeps them
+        assert "details" not in next(x for x in answers[-1]["tasks"] if x["id"] == task["id"])
+        assert [d["name"] for d in t["docs"]] == ["spec.md"] and t["name"] == "Refund flow"
+        assert (await state_reads())[0] == 0
+
+        # a teammate's conversation context changes the state that shows it
+        await ana.call("POST", "/api/sessions/link", {"id": "s-ana", "task": task["id"]})
+        assert (await state_reads())[0] == 1
+        await ana.call("POST", "/api/sessions/s-ana/context", {"generation": 1, "offset": 0, "end": 10, "format": 4,
+                                                               "data": "{}"})
+        assert (await state_reads())[0] == 1 and (await state_reads())[0] == 0
+
+        # what this gateway writes itself is read back without waiting for its event
+        await ben.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "agreed"})
+        reads.clear()
+        assert (await ben.call("GET", "/api/state")) and len([r for r in reads if r.startswith("/api/teams")]) == 1
+
+        ben.gw.heard -= ben.mod.STREAM_SILENCE_SECONDS + 1  # a silent stream: nothing is taken as current
+        assert (await state_reads())[0] >= 2
+        server.events.clients.pop(stream)
+
+    run(scenario())
+
+
 def test_http_only_on_this_machine():
     for url in ("http://localhost:4000", "http://127.0.0.1:4000", "https://collab.example.com",
                 "https://192.168.1.20:4000"):

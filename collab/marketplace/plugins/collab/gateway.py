@@ -116,6 +116,9 @@ class Gateway:
         # teams whose checked view is still the server's: read while the event stream was connected, and no change of
         # the team was announced on it, nor made by this gateway, since. Those are not read again on each request.
         self.current: set[str] = set()
+        # the same for a team's whole state (tasks, chat, conversations), and for the list of this device's teams
+        self.fresh: dict[str, dict] = {}
+        self.ids: list[str] | None = None
         self.changes = 0
         self.heard = 0.0  # time.monotonic() of the event stream's last line
 
@@ -129,16 +132,18 @@ class Gateway:
     async def api(self, method: str, route: str, **kwargs):
         self.me
         headers = {**kwargs.pop("headers", {}), "authorization": f"Bearer {self.session['token']}"}
-        changes_teams = method != "GET" and not route.startswith(KEEPS_TEAMS)
-        if changes_teams:
-            self.changed()
+        writes, views = method != "GET", not route.startswith(KEEPS_TEAMS)
+        # a change of one task or conversation changes the state of its team alone (when it is known)
+        tid = None if views else self.team_of_route(route)
+        if writes:
+            self.changed(tid, views=views)
         try:
             r = await self.http.request(method, route, headers=headers, **kwargs)
         except httpx.HTTPError as e:
             fail(502, f"the collab server is not reachable: {e}")
         finally:
-            if changes_teams:  # also views read while it ran may be from before it
-                self.changed()
+            if writes:  # also what was read while it ran may be from before it
+                self.changed(tid, views=views)
         if r.status_code == 401:
             self.signed_out()
         if r.is_error:
@@ -155,14 +160,30 @@ class Gateway:
     async def post(self, route: str, body: dict | None = None, **kwargs):
         return (await self.api("POST", route, json=body, **kwargs)).json()
 
-    def changed(self, tid: str | None = None) -> None:
-        """A team (or, without tid, any team) changed: its view is read and checked again when next used. Views read
-        before this, but still on their way, are not taken as current either."""
+    def team_of_route(self, route: str) -> str | None:
+        parts = route.split("/")
+        if len(parts) > 4 and parts[2] == "tasks":
+            return self.task_team.get(parts[3])
+        if len(parts) > 4 and parts[2] == "sessions":
+            return self.session_team.get(parts[3])
+        return None
+
+    def changed(self, tid: str | None = None, views: bool = True) -> None:
+        """A team (or, without tid, any team) changed: its state, and unless views is False its view and the list of
+        teams, are read (and checked) again when next used. What was read before this, but is still on its way, is not
+        taken as current either."""
         self.changes += 1
         if tid:
-            self.current.discard(tid)
+            self.fresh.pop(tid, None)
+            if views:
+                self.current.discard(tid)
+                if self.ids is not None and tid not in self.ids:
+                    self.ids = None
         else:
-            self.current.clear()
+            self.fresh.clear()
+            if views:
+                self.current.clear()
+                self.ids = None
 
     def signed_out(self) -> None:
         self.session = None
@@ -539,6 +560,9 @@ def server_event(event: str, data: str) -> None:
     """One event from the server: a conversation's new context, or a change of a team ("update:TEAM") or of the
     member's teams ("update:")."""
     if event == "context":
+        # a conversation's new context changes its context status in the states that show it, nothing else
+        for tid in [tid for tid, s in gw.fresh.items() if data in s["sessions"]]:
+            gw.changed(tid, views=False)
         broadcast("context", data)
         return
     gw.changed(data.partition(":")[2] or None)
@@ -624,7 +648,13 @@ def active_team(teams: list[dict]) -> str | None:
 
 
 async def team_ids() -> list[str]:
-    return [v["id"] for v in await gw.get("/api/teams")]
+    if gw.ids is not None and gw.listening():
+        return list(gw.ids)
+    read_at = gw.changes
+    ids = [v["id"] for v in await gw.get("/api/teams")]
+    if read_at == gw.changes and gw.listening():
+        gw.ids = ids
+    return list(ids)
 
 
 async def current_team(team: str | None = None) -> str:
@@ -1150,6 +1180,7 @@ async def set_admin(request: Request):
 
 
 def forget_team(tid: str) -> None:
+    gw.changed()
     for kept in (gw.teams, gw.states, gw.opened):
         kept.pop(tid, None)
     gw.keychain.delete(f"team:{tid}")
@@ -1362,11 +1393,18 @@ def strings(value) -> set[str]:
     return found
 
 
-async def server_state(tid: str) -> dict:
+async def server_state(tid: str, reuse: bool = False) -> dict:
+    """The team's state, its view checked. reuse: what was read before, when the event stream announced no change of
+    the team since (and this gateway made none)."""
+    if reuse and tid in gw.fresh and tid in gw.teams and gw.listening():
+        return gw.fresh[tid]
     while True:
         kept = gw.states.get(tid)
         read_at = gw.changes
-        s = await gw.get(f"/api/teams/{tid}/state", params={"since": kept["rev"] if kept else 0})
+        params = {"since": kept["rev"] if kept else 0}
+        if kept and (known := [t for t, x in kept["tasks"].items() if x.get("details")]):
+            params["known"] = ",".join(known)  # their details never change: a newer server leaves them out
+        s = await gw.get(f"/api/teams/{tid}/state", params=params)
         await gw.team(tid, s["team"], read_at)
         kept = gw.states.get(tid)
         if s["since"] == 0 or (kept and kept["rev"] >= s["since"]):
@@ -1379,7 +1417,8 @@ async def server_state(tid: str) -> dict:
         if old and old["rev"] > x["rev"]:
             continue
         entries = merge_entries(old["chat"]["entries"] if old else [], x["chat"]["entries"])
-        kept["tasks"][x["id"]] = {**x, "chat": {**x["chat"], "entries": entries}}
+        details = x["details"] if "details" in x else (old or {}).get("details")
+        kept["tasks"][x["id"]] = {**x, "details": details, "chat": {**x["chat"], "entries": entries}}
     for n in s["notifications"]:
         old = kept["notifications"].get(n["id"])
         if not old or old["rev"] <= n["rev"]:
@@ -1393,6 +1432,8 @@ async def server_state(tid: str) -> dict:
              "notifications": sorted(kept["notifications"].values(), key=lambda n: -n["rev"])}
     present = strings(whole)
     gw.opened[tid] = {k: v for k, v in gw.opened.get(tid, {}).items() if k[1] in present}
+    if read_at == gw.changes and gw.listening():
+        gw.fresh[tid] = whole
     return whole
 
 
@@ -1428,7 +1469,7 @@ async def team_state(team: str | None) -> dict:
 
 
 async def team_data(tid: str) -> dict:
-    s = await server_state(tid)
+    s = await server_state(tid, reuse=True)
     t = gw.teams[tid]
     sessions = {sid: session_out(tid, x) for sid, x in s["sessions"].items()}
     notices = [n for n in s["notifications"] if n["kind"] not in ("team", "device")]
@@ -1474,7 +1515,7 @@ async def task_of(tid_task: str) -> tuple[str, dict]:
     tid = gw.task_team.get(tid_task)
     candidates = [tid] if tid else await team_ids()
     for team in candidates:
-        s = await server_state(team)
+        s = await server_state(team, reuse=True)
         for x in s["tasks"]:
             gw.task_team[x["id"]] = team
         for sid, x in s["sessions"].items():
