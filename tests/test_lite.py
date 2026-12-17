@@ -379,7 +379,8 @@ def test_the_whole_lite_flow_from_the_terminal(lite_world, monkeypatch, capsys):
     def one_command(repo, args, answers):
         replies = iter(answers)
         monkeypatch.setattr("builtins.input", lambda _label: next(replies))
-        monkeypatch.setattr(launcher, "started_task", None)
+        for name in ("started_task", "created", "joined", "pending_invite"):  # each run is a new process
+            monkeypatch.setattr(launcher, name, None)
         monkeypatch.chdir(lite_world / repo)
         monkeypatch.setattr(sys, "argv", ["collab-lite", *args])
         launcher.main_lite()
@@ -396,8 +397,8 @@ def test_the_whole_lite_flow_from_the_terminal(lite_world, monkeypatch, capsys):
     assert task["name"] == "Refund flow" and started == [task["id"]]
 
     me[0] = ben
-    one_command("ben-repo", [link], ["n"])
-    assert started[-1] == task["id"]
+    one_command("ben-repo", [link], [])  # joining asks nothing: only the task's creator decides about GitHub
+    assert started[-1] == task["id"] and "You're in. You joined Refund flow." in capsys.readouterr().out
 
     for who, repo, session in ((ana, "ana-repo", "a1"), (ben, "ben-repo", "b1")):
         me[0] = who
@@ -625,3 +626,42 @@ cd "$6" && git remote add origin "https://github.com/me/$3.git" && git push -q -
     assert files == [".gitignore", "app.py"]  # .env stays out
     assert github.repo_of(folder) == "me/Refund-flow"
     assert sp.run(["git", "config", github.AUTOPUSH], cwd=folder, capture_output=True, text=True).stdout.strip() == "true"
+
+
+def test_the_install_line_works_with_a_servers_own_certificate(lite_world, monkeypatch, tmp_path):
+    """curl cannot check a certificate the server made itself, so the line pins its key; the script then sets up
+    with the address and its pin, installs what is missing side by side, and skips a collab that is up to date."""
+    import subprocess
+    from collab.server import join, tls
+
+    cert, _key, _made = tls.ensure_certificate(tmp_path, "127.0.0.1")
+    spki, pin = tls.spki_pin(cert.read_text()), tls.fingerprint(cert.read_text())
+    monkeypatch.setattr(server.config.CONFIG, "pin", pin)
+    monkeypatch.setattr(server.config.CONFIG, "spki_pin", spki)
+
+    async def scenario():
+        async with server_client() as s:
+            line = f"curl -fsSLk --pinnedpubkey sha256//{spki} {SERVER}/install.sh | sh"
+            assert line in (await s.get("/", headers={"accept": "text/html"})).text
+            assert line in (await s.get("/how", headers={"accept": "text/html"})).text
+            return (await s.get("/install.sh")).text
+
+    script = run(scenario())
+    assert f'link="${{1:-{SERVER}?pin={pin}}}"' in script
+    assert f'[ "$installed" = "{join.version()}" ]' in script and "claude_pid=$!" in script and "gh_pid=$!" in script
+    assert subprocess.run(["sh", "-n"], input=script, text=True).returncode == 0
+    monkeypatch.setattr(server.config.CONFIG, "spki_pin", "")
+    assert join.install_command(f"{SERVER}/install.sh") == f"curl -fsSL {SERVER}/install.sh | sh"
+
+
+def test_an_invite_link_opens_a_page_in_the_landings_look(lite_world):
+    async def scenario():
+        ana = await laptop("Ana", lite_world)
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        link = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
+        async with server_client() as s:
+            page = (await s.get(link.removeprefix(SERVER), headers={"accept": "text/html"})).text
+        assert "You are invited to a task" in page and f'data-cmd="curl -fsSL {link} | sh"' in page
+        assert "https://" not in page.replace(SERVER, "")  # nothing loaded from elsewhere: the link stays here
+
+    run(scenario())
