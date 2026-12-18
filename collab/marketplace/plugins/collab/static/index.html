@@ -2002,7 +2002,7 @@ async function openTeam(taskId = null, focusInvite = false) {
   $('teamBody').innerHTML = '<div class="skel-row"><span class="skel" style="width:40%;height:20px"></span><span class="skel" style="width:70%"></span><span class="skel" style="width:60%"></span></div>';
   $('teamDialog').showModal();
   await renderTeam();
-  if (focusInvite && $('inviteForm')) { $('inviteForm').scrollIntoView({ block: 'center' }); $('inviteFor')?.focus(); }
+  if (focusInvite && $('inviteForm')) $('inviteForm').scrollIntoView({ block: 'center' });
 }
 
 async function renderTeam() {
@@ -2070,7 +2070,7 @@ async function renderTaskMembers() {
       ${verifyDevices ? '<div class="mnote">Read the codes to each other on a call: a match means the device is really theirs. If every member loses all their laptops, the task cannot be recovered.</div>' : ''}
       ${members}</div>
     <div class="view-section"><div class="section-head">Invite links</div>${invites}
-      <form id="inviteForm" class="task-add"><input id="inviteFor" placeholder="Who it is for (optional)" style="flex:1" autocomplete="off"><button class="btn primary">Create link</button></form>
+      <form id="inviteForm" class="task-add"><button class="btn primary">Create invite link</button></form>
       <div id="inviteResult"></div></div>
     <div class="mfoot"><button type="button" class="link-btn" data-leave>Leave task</button>${t.admin ? '<button type="button" class="link-btn danger-text" data-delete-team>Delete task</button>' : ''}</div>`;
 }
@@ -2116,7 +2116,7 @@ $('teamBody').onclick = async (e) => {
 document.addEventListener('submit', async (e) => {
   if (e.target.id === 'inviteForm' && teamTask) {
     e.preventDefault();
-    const inv = await local('/local/invites', { task: teamTask, for: $('inviteFor').value });
+    const inv = await local('/local/invites', { task: teamTask, for: '' });
     if (!inv) return;
     await renderTeam();
     const copied = await navigator.clipboard.writeText(inv.link).then(() => true, () => false);
