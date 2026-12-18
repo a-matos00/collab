@@ -437,13 +437,6 @@
   .field-error { font-size: 13px; color: var(--danger-text); }
   .field-error:empty { display: none; }
   .optional { color: var(--faint); }
-  .doc-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  #newTaskDocList { font-size: 12px; line-height: 18px; color: var(--faint); overflow-wrap: anywhere; }
-  details.more summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-top: 8px; }
-  details.more summary::-webkit-details-marker { display: none; }
-  details.more summary .icon { transition: transform var(--t2) var(--ease); }
-  details.more[open] summary .icon { transform: rotate(90deg); }
-  details.more > div { display: grid; gap: 8px; margin-top: 8px; }
   #teamDialog { width: min(600px, calc(100vw - 32px)); }
   .mrow { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto 32px; align-items: center; gap: 12px; min-height: 48px; font-size: 14px; }
   .mrow.inv { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 40px; }
@@ -647,20 +640,6 @@
     <input id="newTaskName" required autocomplete="off" placeholder="e.g. Login redirect fix">
     <div class="dialog-label">What is it about? <span class="optional">Optional</span></div>
     <textarea id="newTaskDescription" rows="3" placeholder="A few lines. Ask AI reads them."></textarea>
-    <details class="more" id="newTaskMore">
-      <summary><svg class="icon" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>Repository and documents</summary>
-      <div>
-        <input id="newTaskRepo" placeholder="GitHub repository, e.g. https://github.com/owner/name" autocomplete="off">
-        <div class="doc-pick">
-          <button class="btn small" type="button" id="newTaskAddFiles">Add files</button>
-          <button class="btn small" type="button" id="newTaskAddFolder">Add folder</button>
-          <span class="faint" style="font-size:12px">Specs, notes, PDFs, Office files or images</span>
-          <input id="newTaskDocs" type="file" multiple hidden>
-          <input id="newTaskFolder" type="file" webkitdirectory multiple hidden>
-        </div>
-        <div id="newTaskDocList"></div>
-      </div>
-    </details>
     <div id="newTaskError" class="field-error" data-error></div>
     <div class="dialog-buttons">
       <button class="btn ghost" type="button" data-close-dialog>Cancel</button>
@@ -2157,28 +2136,11 @@ document.addEventListener('submit', async (e) => {
 });
 
 // ---------- new task and documents ----------
-// files and folders picked for a new task; a folder keeps its paths, without hidden files and installed dependencies
-let newTaskFiles = [];
+// hidden files and installed dependencies of a picked folder are left out
 const SKIPPED = /(^|\/)(\.[^/]*|node_modules|__pycache__|venv|dist|build)(\/|$)/;
-function addNewTaskFiles(list) {
-  for (const f of list) {
-    const name = f.webkitRelativePath || f.name;
-    if (SKIPPED.test(name)) continue;
-    newTaskFiles = newTaskFiles.filter((x) => (x.webkitRelativePath || x.name) !== name).concat(f);
-  }
-  const total = newTaskFiles.reduce((n, f) => n + f.size, 0);
-  $('newTaskDocList').textContent = newTaskFiles.length
-    ? `${plural(newTaskFiles.length, 'file')}: ${newTaskFiles.map((f) => f.webkitRelativePath || f.name).join(', ')} · ${kb(total)} of 200 KB` : '';
-}
-$('newTaskAddFiles').onclick = () => $('newTaskDocs').click();
-$('newTaskAddFolder').onclick = () => $('newTaskFolder').click();
-$('newTaskDocs').onchange = (e) => { addNewTaskFiles(e.target.files); e.target.value = ''; };
-$('newTaskFolder').onchange = (e) => { addNewTaskFiles(e.target.files); e.target.value = ''; };
 function openNewTask() {
-  $('newTaskError').textContent = $('newTaskDocList').textContent = '';
-  newTaskFiles = [];
+  $('newTaskError').textContent = '';
   $('newTaskForm').reset();
-  $('newTaskMore').open = false;
   $('newTaskDialog').showModal();
   $('newTaskName').focus();
 }
@@ -2223,8 +2185,7 @@ $('newTaskForm').onsubmit = async (e) => {
   e.preventDefault();
   $('newTaskError').textContent = '';
   $('newTaskCreate').disabled = true;
-  const docs = await readDocs(newTaskFiles);
-  const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value, repo: $('newTaskRepo').value, docs });
+  const created = await local('/api/tasks', { name: $('newTaskName').value, description: $('newTaskDescription').value });
   $('newTaskCreate').disabled = false;
   if (!created) { $('newTaskError').textContent = lastError; return; }
   $('newTaskDialog').close();
