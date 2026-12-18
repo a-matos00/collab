@@ -485,6 +485,11 @@ def test_laptops_pin_the_lite_servers_own_certificate(tls_server, tmp_path, monk
 
 
 def test_short_invite_links_open_a_page_that_installs_and_joins(lite_world):
+    import hashlib
+    import io
+    import zipfile
+    from collab.server import join
+
     async def scenario():
         ana, ben = await laptop("Ana", lite_world), await laptop("Ben", lite_world)
         task = await ana.call("POST", "/api/tasks", {"name": "Refund flow", "description": ""})
@@ -500,7 +505,17 @@ def test_short_invite_links_open_a_page_that_installs_and_joins(lite_world):
             piped = (await s.get(f"/{iid}{secret}", headers={"accept": "*/*"})).text
             assert f'link="${{1:-{link}}}"' in piped and "command -v collab-lite" in piped
             script = (await s.get("/install.sh")).text
-            assert "uv tool install --force --quiet git+https://github.com/a-matos00/collab" in script
+            # collab comes from the server itself, as the version it runs, checked by its hash
+            name, wheel = join.wheel()
+            assert f"curl -fsSL -o \"$tmp/{name}\" {SERVER}/install/{name} || return 1" in script
+            assert f'[ "$sum" = {hashlib.sha256(wheel).hexdigest()} ]' in script
+            assert f'uv tool install --force --quiet "$tmp/{name}"' in script
+            served = await s.get(f"/install/{name}")
+            assert served.status_code == 200 and served.content == wheel
+            assert (await s.get("/install/claude_collab-0.0.1-py3-none-any.whl")).status_code == 404
+            names = zipfile.ZipFile(io.BytesIO(wheel)).namelist()
+            assert "collab/launcher.py" in names and f"{name.split('-py3')[0]}.dist-info/entry_points.txt" in names
+            assert not any("__pycache__" in n for n in names)
             assert 'exec collab-lite "$link" </dev/tty' in script and f'link="${{1:-{SERVER}}}"' in script
             start = await s.get("/", headers={"accept": "text/html"})
             assert start.status_code == 200 and f"curl -fsSL {SERVER}/install.sh | sh" in start.text
@@ -874,7 +889,11 @@ def test_the_install_line_works_with_a_servers_own_certificate(lite_world, monke
     assert f'link="${{1:-{SERVER}?pin={pin}}}"' in script
     assert f'[ "$installed" = "{join.version()}" ]' in script and "claude_pid=$!" in script and "gh_pid=$!" in script
     assert subprocess.run(["sh", "-n"], input=script, text=True).returncode == 0
+    # the wheel is downloaded with the same pinned key as the script
+    assert f"curl -fsSLk --pinnedpubkey sha256//{spki} -o \"$tmp/{join.wheel()[0]}\"" in script
     assert 'COLLAB_CLAUDE_INSTALL="$claude_pid $claude_log"' in script
+    monkeypatch.setattr(server.config.CONFIG, "install_source", "git+https://example.com/collab")
+    assert "  uv tool install --force --quiet git+https://example.com/collab\n" in join.script()
     monkeypatch.setattr(server.config.CONFIG, "spki_pin", "")
     assert join.install_command(f"{SERVER}/install.sh") == f"curl -fsSL {SERVER}/install.sh | sh"
 
