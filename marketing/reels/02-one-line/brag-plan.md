@@ -17,7 +17,7 @@ Formula: number-first claim. "One line." at 168 px, "Your team's AI is connected
 Same tokens as reel 1 (landing.py, static/index.html): #0b0d14 / #07080d / #11141c / #1a1e28, text #eef0f5, accent #4fb3a9, IBM Plex Sans and Mono.
 
 ## Audio
-happy-beats-business-moves-vol-10 (punchy) at 0.3, fades out over the end card. SFX: click on Copy, keypresses on paste, Enter and typing, soft impacts on caption changes, a bong when both Claudes are live and the timer stops, a bell on the end card. No audio-reactive visuals (by choice).
+Our own bed, assets/music/bed.wav from tools/compose_music.py: an upbeat pop groove in G at 104 BPM, the payoff (18.0 s) on a downbeat, one stop hit on the end card; fades out over the end card. SFX: click on Copy, keypresses on paste, Enter and typing, soft impacts on caption changes, a bong when both Claudes are live and the timer stops, a bell on the end card. No audio-reactive visuals (by choice).
 
 ## Storyboard
 1. 0-2.6 s hook: "One line." + landing page (url bar, `$collab` nav, "Access your team's context. Collaborate seamlessly.", install box, hint).

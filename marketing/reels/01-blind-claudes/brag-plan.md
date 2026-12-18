@@ -36,7 +36,7 @@ Instagram safe zone: all text inside x 72-960, y 236-1490.
 - Strongest visual: the landing's terminal box and the app's task chat with Send / Ask AI buttons.
 
 ## Audio
-- Music: happy-beats-business-moves-vol-12 (steady, clean), bed at 0.28, fade in 0.4 s, fade out over the end card. Final mix normalised to about -14 LUFS by tools/finish.sh.
+- Music: our own bed, assets/music/bed.wav, composed by tools/compose_music.py (relief: B minor, unresolved, until the fix at 9.0 s resolves to D major and the groove comes in; 106.7 BPM). Fades in, ducks under the key cues, fades out over the end card. tools/remux_audio.py mixes it with the SFX at -14 LUFS.
 - SFX (Kenney CC0, from the brag skill): sparse keypresses on typing, soft impacts on caption changes, one click on Ask AI, one bell on the end card. Pre-mixed into assets/sfx/sfx-mix.wav by tools/mix_sfx.py from sfx.json.
 - Audio-reactive visuals: none, by choice (pulsing would fight the calm, precise tone).
 
