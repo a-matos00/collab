@@ -224,13 +224,12 @@ def base_url() -> str | None:
     return f"http://127.0.0.1:{port}" if port else None
 
 
-def _request(base: str, method: str, route: str, body=None, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict:
-    data = json.dumps(body).encode() if body is not None else None
+def _send(base: str, method: str, route: str, data: bytes | None, ctype: str, timeout: float | None) -> tuple[bytes, str]:
     req = urllib.request.Request(base + route, data=data, method=method, headers={
-        "content-type": "application/json", "authorization": f"Bearer {local_token()}"})
+        "content-type": ctype, "authorization": f"Bearer {local_token()}"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read() or b"{}")
+            return r.read(), r.headers.get("content-type", "")
     except urllib.error.HTTPError as e:
         try:
             detail = json.loads(e.read() or b"{}").get("detail")
@@ -238,6 +237,15 @@ def _request(base: str, method: str, route: str, body=None, timeout: float = REQ
             detail = None
         raise GatewayError(detail if isinstance(detail, str) else f"HTTP {e.code}", e.code) from e
     except (urllib.error.URLError, OSError, ValueError) as e:
+        raise GatewayError(f"the collab gateway is not reachable: {e}") from e
+
+
+def _request(base: str, method: str, route: str, body=None, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict:
+    data = json.dumps(body).encode() if body is not None else None
+    raw, _ = _send(base, method, route, data, "application/json", timeout)
+    try:
+        return json.loads(raw or b"{}")
+    except ValueError as e:
         raise GatewayError(f"the collab gateway is not reachable: {e}") from e
 
 
@@ -336,16 +344,4 @@ def call(method: str, route: str, body=None, timeout: float | None = REQUEST_TIM
 
 def call_bytes(method: str, route: str, data: bytes | None = None,
                timeout: float | None = REQUEST_TIMEOUT_SECONDS) -> tuple[bytes, str]:
-    req = urllib.request.Request(ensure() + route, data=data, method=method, headers={
-        "content-type": "application/octet-stream", "authorization": f"Bearer {local_token()}"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read(), r.headers.get("content-type", "")
-    except urllib.error.HTTPError as e:
-        try:
-            detail = json.loads(e.read() or b"{}").get("detail")
-        except ValueError:
-            detail = None
-        raise GatewayError(detail if isinstance(detail, str) else f"HTTP {e.code}", e.code) from e
-    except (urllib.error.URLError, OSError) as e:
-        raise GatewayError(f"the collab gateway is not reachable: {e}") from e
+    return _send(ensure(), method, route, data, "application/octet-stream", timeout)
