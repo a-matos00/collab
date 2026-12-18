@@ -2,6 +2,7 @@
 # Finishes a rendered reel for Instagram: takes the cover still at a settled moment, makes it frame 0 (the thumbnail
 # every player grabs), and brings the sound to about -14 LUFS, Instagram's playback level.
 # Usage: tools/finish.sh RENDER.mp4 COVER_SECONDS OUT.mp4 COVER.png
+# Then tools/remux_audio.py gives OUT.mp4 its final sound (music bed + SFX, limited), copying this video as is.
 set -eu
 render=$1; at=$2; out=$3; cover=$4
 ffmpeg -loglevel error -y -ss "$at" -i "$render" -frames:v 1 "$cover"

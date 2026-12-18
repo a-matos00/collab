@@ -15,7 +15,7 @@ Formula: contrarian claim. "The server can't read a word." over Ana's message, w
 ## Format: 1080x1920, 30 fps, 20 s. Text inside x 72-960, y 236-1490.
 
 ## Audio
-happy-beats-business-moves-vol-9 (laid back) at 0.26. SFX: a lock switch, faint glitch ticks while characters scramble, a slide and a drop when the packet travels and lands, a select tick on the ciphertext box, a bell on the end card. No audio-reactive visuals (by choice).
+Our own bed, assets/music/bed.wav from tools/compose_music.py: calm and steady in A major at 100 BPM, the end card (16.6 s) on a downbeat. SFX: a lock switch, faint glitch ticks while characters scramble, a slide and a drop when the packet travels and lands, a select tick on the ciphertext box, a bell on the end card. No audio-reactive visuals (by choice).
 
 ## Storyboard
 1. 0-3.2 s hook: headline, Ana's laptop card, the lock closes, the message scrambles into ciphertext.
