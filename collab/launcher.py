@@ -446,7 +446,6 @@ def register() -> None:
     done(f"You are {user['name']}", f"change it with {local.CLI} name NAME" if name == git_name() else "")
 
 
-INVITE_PREFIX = "collab-invite:"
 UNRECOVERABLE = "If every member loses their keys (all their laptops), the team's data cannot be recovered."
 
 
@@ -459,7 +458,7 @@ def invite_server(link: str) -> str:
     import local
     if short := local.short_invite(link):
         return short[0]
-    target, _, query = link.removeprefix(INVITE_PREFIX).partition("#")[0].partition("?")
+    target, _, query = link.removeprefix(local.INVITE_PREFIX).partition("#")[0].partition("?")
     return target.rpartition("/")[0] + (f"?{query}" if query else "")
 
 
@@ -468,7 +467,7 @@ def invite_text(link: str) -> str:
     A server with its own certificate gives long links that open nothing: the teammate gets the whole install line,
     which checks the server's certificate by its public key, and joins with the link."""
     import local
-    if not link.startswith(INVITE_PREFIX):
+    if not link.startswith(local.INVITE_PREFIX):
         return link
     try:
         from collab import https
