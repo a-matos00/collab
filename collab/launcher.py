@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import shutil
@@ -1364,7 +1365,37 @@ def main() -> None:
     os.environ.pop("COLLAB_TASK", None)
     if started_task:
         os.environ["COLLAB_TASK"] = started_task
+    real_terminal_input()
     os.execvp("claude", ["claude", *args])
+
+
+def real_terminal_input() -> None:
+    """Started by the pasted install line, input is /dev/tty, which macOS cannot watch with kqueue: Claude Code then
+    crashes with "EINVAL: invalid argument, kqueue". Input becomes the terminal's own device (/dev/ttys…) instead."""
+    if sys.platform != "darwin":
+        return
+    try:
+        if os.ttyname(0) != "/dev/tty":
+            return
+    except OSError:
+        return
+    names = []
+    for fd in (1, 2):
+        with contextlib.suppress(OSError):
+            names.append(os.ttyname(fd))
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        name = subprocess.run(["ps", "-o", "tty=", "-p", str(os.getpid())], capture_output=True, text=True, check=False,
+                              timeout=5).stdout.strip()
+        if name and name not in ("?", "??"):
+            names.append(name if name.startswith("/") else f"/dev/{name}")
+    for name in names:
+        if name == "/dev/tty":
+            continue
+        with contextlib.suppress(OSError):
+            fd = os.open(name, os.O_RDWR)
+            os.dup2(fd, 0)
+            os.close(fd)
+            return
 
 
 def main_lite() -> None:

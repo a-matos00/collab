@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import contextlib
 import json
 import os
@@ -12,6 +14,7 @@ import local
 SESSION = os.environ.get("CLAUDE_CODE_SESSION_ID")
 CWD = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
 PROTOCOL_VERSION = "2025-06-18"
+VERSION = json.loads((Path(__file__).parent / ".claude-plugin" / "plugin.json").read_text())["version"]
 
 if not SESSION:
     sys.exit("CLAUDE_CODE_SESSION_ID is not set; run this server from Claude Code")
@@ -295,7 +298,7 @@ def handle(req: dict) -> dict | None:
         return None
     if method == "initialize":
         result = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "collab", "version": "0.8.0"},
+                  "serverInfo": {"name": "collab", "version": VERSION},
                   "instructions": LITE_INSTRUCTIONS if local.lite() else INSTRUCTIONS}
     elif method == "ping":
         result = {}

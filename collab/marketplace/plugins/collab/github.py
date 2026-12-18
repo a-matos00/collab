@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """GitHub through its own command line tool (gh): a private repository for a task's folder, teammates added to it as
 they join, and their invitations accepted for them. Everything here is best effort: without gh, or signed out of it,
 collab works as before and only code sharing is missing."""
