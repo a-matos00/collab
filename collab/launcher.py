@@ -533,8 +533,15 @@ pending_invite: str | None = None
 def join(link: str) -> None:
     global started_task, started_name, joined
     import local
-    with spinning("Joining"):
-        t = call("POST", "/local/join", {"link": link.strip()}, timeout=120)
+    try:
+        with spinning("Joining"):
+            t = local.call("POST", "/local/join", {"link": link.strip()}, timeout=120)
+    except local.GatewayError as e:
+        # lite: the invite line pasted again after it was used: whoever is already in a task just carries on
+        if local.lite() and e.status in (404, 409, 410) and my_tasks():
+            note("This invite was already used; carrying on with your tasks.")
+            return
+        sys.exit(f"{local.CLI}: {e}")
     done(f"Joined {'task' if local.lite() else 'team'} {t['name']}")
     if not local.lite():
         note(UNRECOVERABLE)

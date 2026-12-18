@@ -316,6 +316,24 @@ def test_joining_with_a_link_sets_up_a_laptop_without_collab(monkeypatch):
     assert prepared == [link, link] and len(linked) == 2 and started == [["claude"], ["claude"]]
 
 
+def test_an_invite_line_pasted_again_after_it_was_used_carries_on(monkeypatch, capsys):
+    import local
+
+    monkeypatch.setattr(local, "lite", lambda: True)
+    monkeypatch.setattr(launcher, "started_task", None)
+
+    def used(method, route, body=None, timeout=None):
+        raise local.GatewayError("this invite does not exist, was used, cancelled, or replaced after a key change", 404)
+    monkeypatch.setattr(local, "call", used)
+    monkeypatch.setattr(launcher, "my_tasks", lambda: [{"id": "t1", "name": "Refund flow"}])
+    launcher.join("https://collab.example.com/k7qx2mpa9wz3hfn4")
+    assert "already used" in capsys.readouterr().out and launcher.started_task is None
+    # someone in no task yet still learns the link is no good
+    monkeypatch.setattr(launcher, "my_tasks", lambda: [])
+    with pytest.raises(SystemExit, match="does not exist, was used"):
+        launcher.join("https://collab.example.com/k7qx2mpa9wz3hfn4")
+
+
 def test_a_gateway_that_stops_at_once_says_why(tmp_path, monkeypatch):
     import subprocess
     import time
