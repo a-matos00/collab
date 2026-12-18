@@ -8,23 +8,23 @@ KEYS = {1: e2e.new_key(), 2: e2e.new_key()}
 
 
 def test_value_round_trip_and_associated_data():
-    value = e2e.encrypt_text(KEYS, 2, "secret plan", "t|chat|m1|text")
+    value = e2e.encrypt(KEYS, 2, b"secret plan", "t|chat|m1|text")
     assert value.startswith("e1.") and "secret" not in value
-    assert e2e.decrypt_text(KEYS, value, "t|chat|m1|text") == "secret plan"
+    assert e2e.decrypt(KEYS, value, "t|chat|m1|text") == b"secret plan"
     with pytest.raises(e2e.DecryptError):
-        e2e.decrypt_text(KEYS, value, "t|chat|m2|text")
+        e2e.decrypt(KEYS, value, "t|chat|m2|text")
     with pytest.raises(e2e.DecryptError):
-        e2e.decrypt_text({1: KEYS[1]}, value, "t|chat|m1|text")
+        e2e.decrypt({1: KEYS[1]}, value, "t|chat|m1|text")
     with pytest.raises(e2e.DecryptError):
-        e2e.decrypt_text(KEYS, "plain text", "t|chat|m1|text")
+        e2e.decrypt(KEYS, "plain text", "t|chat|m1|text")
 
 
 def test_tampered_value_fails():
-    value = e2e.encrypt_text(KEYS, 1, "hello", "a")
+    value = e2e.encrypt(KEYS, 1, b"hello", "a")
     raw = bytearray(e2e.b64d(value[3:]))
     raw[-1] ^= 1
     with pytest.raises(e2e.DecryptError):
-        e2e.decrypt_text(KEYS, "e1." + e2e.b64e(bytes(raw)), "a")
+        e2e.decrypt(KEYS, "e1." + e2e.b64e(bytes(raw)), "a")
 
 
 def test_signatures_and_sealing():
