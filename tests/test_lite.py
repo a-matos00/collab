@@ -889,3 +889,158 @@ def test_an_invite_link_opens_a_page_in_the_landings_look(lite_world):
         assert "https://" not in page.replace(SERVER, "")  # nothing loaded from elsewhere: the link stays here
 
     run(scenario())
+
+
+async def chat_texts(x: Laptop, task: str) -> list[str]:
+    return [e["text"] for e in (await my_task(x, task))["chat"]["entries"]]
+
+
+def test_a_removed_member_joins_again_only_with_a_new_invite(lite_world):
+    """In lite the laptop's keys are the account, so a removed member comes back on the same device: with a new invite
+    from a current member, checked by every laptop as for any join, and never without one."""
+    async def scenario():
+        ana, ben, cleo, dan = [await laptop(n, lite_world) for n in ("Ana", "Ben", "Cleo", "Dan")]
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        tid, bid, bdev = task["team"], ben.gw.me["id"], ben.gw.device.id
+        first = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
+        await ben.call("POST", "/local/join", {"link": first})
+        # while he is in, Ben invites Cleo, and makes key version 2 when Dan leaves: checking both needs Ben's first
+        # join, which stays in the history after he joins again
+        await cleo.call("POST", "/local/join", {"link": (await ben.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        await dan.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        await dan.call("POST", "/local/leave", {"task": task["id"]})
+        await ben.call("GET", "/api/state")
+        await asyncio.gather(*ben.gw.background)
+        assert (await ben.call("GET", "/local/team", params={"task": task["id"]}))["keyVersion"] == 2
+        await ana.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "before"})
+        unused = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
+
+        assert (await ana.call("POST", "/local/remove", {"task": task["id"], "user": bid}))["keyVersion"] == 3
+        await ana.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "while Ben was away"})
+
+        # without a new invite Ben gets nothing: the used and the cancelled invites are refused, the server answers 403
+        assert not (await ben.call("GET", "/api/state"))["tasks"]
+        await ben.call("POST", "/local/join", {"link": first}, expect=404)
+        await ben.call("POST", "/local/join", {"link": unused}, expect=404)
+        headers = {"authorization": f"Bearer {ben.gw.session['token']}"}
+        async with server_client() as s:
+            for route in (f"/api/teams/{tid}/keys", f"/api/teams/{tid}/state"):
+                assert (await s.get(route, headers=headers)).status_code == 403
+            assert tid not in [t["id"] for t in (await s.get("/api/teams", headers=headers)).json()]
+
+        # a server that lets Ben back in by itself gives him no key, and Ana's laptop does not trust his device
+        td, tm = server.db.team_devices.c, server.db.team_members.c
+        async with server.db.transaction() as conn:
+            removed_at = (await conn.execute(sa.select(td.removed_at).where(td.device_id == bdev))).scalar()
+            await conn.execute(sa.update(server.db.team_devices).where(td.device_id == bdev).values(removed_at=None))
+            await conn.execute(sa.update(server.db.team_members).where(tm.team_id == tid, tm.user_id == bid)
+                               .values(member=True))
+        with pytest.raises(HTTPException) as e:
+            await ben.gw.team(tid)
+        assert e.value.status_code == 409 and "key version 3 was not given to this device" in e.value.detail
+        ana.gw.teams.pop(tid, None)
+        assert (await ana.call("GET", "/local/team", params={"task": task["id"]}))["untrusted"] == [bdev]
+        async with server.db.transaction() as conn:
+            await conn.execute(sa.update(server.db.team_devices).where(td.device_id == bdev)
+                               .values(removed_at=removed_at))
+            await conn.execute(sa.update(server.db.team_members).where(tm.team_id == tid, tm.user_id == bid)
+                               .values(member=False))
+        ana.gw.teams.pop(tid, None)
+
+        # nor does a history the server writes for him: only an invite signed at the current key version by a device
+        # in the team makes his device trusted again
+        t = await ana.gw.team(tid)
+        view, keys, packages = t["view"], t["keys"], t["packages"]
+        old = next(d for d in view["devices"] if d["id"] == bdev)
+        stamp = e2e.stamp(keys[3], e2e.stamp_payload(tid, bid, bdev, old["encPk"], old["signPk"], 3))
+
+        def rejoined(invite: dict, entry_stamp: str = stamp, version: int = 3) -> dict:
+            again = {**old, "stamp": entry_stamp, "stampVersion": version, "invite": invite, "addedAt": time.time(),
+                     "removedAt": None, "earlier": [{k: old[k] for k in ("stamp", "stampVersion", "invite", "addedAt",
+                                                                         "removedAt")}]}
+            return {**view, "devices": [again if d["id"] == bdev else d for d in view["devices"]]}
+
+        def invite(signer, by: str, version: int = 3) -> dict:
+            body = {"team": tid, "invite": e2e.new_id(), "emailSeal": "x", "keyVersion": version, "by": by}
+            return {"id": body["invite"], "by": by, "emailSeal": "x", "keyVersion": version,
+                    "signature": signer.sign("invite", body)}
+
+        def trusted(v: dict) -> set:
+            return set(ana.mod.replay(tid, v, packages, keys)[0])
+
+        ana_dev, cleo_dev = ana.gw.device.id, cleo.gw.device.id
+        assert bdev not in trusted(rejoined(invite(ben.gw.device, bdev)))       # signed by himself
+        assert bdev not in trusted(rejoined(invite(ben.gw.device, ana_dev)))    # in Ana's name, signed by him
+        assert bdev not in trusted(rejoined(old["invite"]))                     # his old invite, of key version 1
+        assert bdev not in trusted(rejoined(invite(ana.gw.device, ana_dev, 2), version=2))  # before his removal
+        assert bdev not in trusted(rejoined(invite(ana.gw.device, ana_dev), "not-a-stamp"))  # without the new key
+        assert trusted(rejoined(invite(ana.gw.device, ana_dev))) == {ana_dev, bdev, cleo_dev}
+        hidden = rejoined(invite(ana.gw.device, ana_dev))
+        hidden["devices"] = [{k: x for k, x in d.items() if k != "earlier"} for d in hidden["devices"]]
+        with pytest.raises(ana.mod.TeamError, match="key version 2 was not made by a device of the team"):
+            ana.mod.replay(tid, hidden, packages, keys)
+
+        # with a new invite Ben is back: he reads what was written, also while he was away, and writes
+        again = (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
+        joined = await ben.call("POST", "/local/join", {"link": again})
+        assert joined["task"] == task["id"]
+        await ben.call("POST", "/local/join", {"link": again}, expect=404)
+        await ana.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "welcome back"})
+        assert await chat_texts(ben, task["id"]) == ["before", "while Ben was away", "welcome back"]
+        await ben.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "thanks"})
+        for x in (ana, cleo):
+            x.gw.teams.pop(tid, None)
+            assert (await chat_texts(x, task["id"]))[-1] == "thanks"
+            info = await x.call("GET", "/local/team", params={"task": task["id"]})
+            assert not info["untrusted"] and [m["id"] for m in info["members"]] == [ana.gw.me["id"], cleo.gw.me["id"], bid]
+            assert all(d["trusted"] for m in info["members"] for d in m["devices"])
+        assert set(ben.gw.teams[tid]["keys"]) == {1, 2, 3}
+        stored = await rows(sa.select(server.db.team_devices).where(td.device_id == bdev))
+        assert [e["stampVersion"] for e in stored[0]["earlier"]] == [1] and stored[0]["stamp_version"] == 3
+
+        # and removed and invited once more, the whole history still checks
+        assert (await ana.call("POST", "/local/remove", {"task": task["id"], "user": bid}))["keyVersion"] == 4
+        assert not (await ben.call("GET", "/api/state"))["tasks"]
+        await ben.call("POST", "/local/join", {"link": (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]})
+        assert (await chat_texts(ben, task["id"]))[-1] == "thanks"
+        cleo.gw.teams.pop(tid, None)
+        assert not (await cleo.call("GET", "/local/team", params={"task": task["id"]}))["untrusted"]
+
+    run(scenario())
+
+
+def test_a_member_who_left_joins_again_with_a_new_invite(lite_world):
+    async def scenario():
+        ana, ben = [await laptop(n, lite_world) for n in ("Ana", "Ben")]
+        task = await ana.call("POST", "/api/tasks", {"name": "Refund flow"})
+        tid, bid = task["team"], ben.gw.me["id"]
+
+        async def invite() -> str:
+            return (await ana.call("POST", "/local/invites", {"task": task["id"]}))["link"]
+
+        first = await invite()
+        await ben.call("POST", "/local/join", {"link": first})
+
+        # left, and back before anyone made the new key (Ana's invite was made before; leaving keeps invites)
+        back = await invite()
+        await ben.call("POST", "/local/leave", {"task": task["id"]})
+        assert not (await ben.call("GET", "/api/state"))["tasks"]
+        await ben.call("POST", "/local/join", {"link": first}, expect=404)
+        await ben.call("POST", "/local/join", {"link": back})
+        await ana.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "hello again"})
+        assert await chat_texts(ben, task["id"]) == ["hello again"]
+        await ben.call("POST", "/local/join", {"link": await invite()}, expect=409)  # already in the task
+
+        # left, Ana's laptop made the new key without him, and back with a new invite
+        await ben.call("POST", "/local/leave", {"task": task["id"]})
+        await ana.call("GET", "/api/state")
+        await asyncio.gather(*ana.gw.background)
+        assert (await ana.call("GET", "/local/team", params={"task": task["id"]}))["keyVersion"] == 2
+        await ben.call("POST", "/local/join", {"link": await invite()})
+        await ben.call("POST", f"/api/tasks/{task['id']}/chat", {"text": "back for good"})
+        assert await chat_texts(ana, task["id"]) == ["hello again", "back for good"]
+        info = await ana.call("GET", "/local/team", params={"task": task["id"]})
+        assert not info["untrusted"] and [m["id"] for m in info["members"]] == [ana.gw.me["id"], bid]
+        assert (await my_task(ana, task["id"]))["members"] == [ana.gw.me["id"], bid]
+
+    run(scenario())

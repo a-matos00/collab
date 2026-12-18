@@ -24,6 +24,8 @@ def device_view(d: dict) -> dict:
     out = {"id": d["device_id"], "user": d["user_id"], "encPk": d["enc_pk"], "signPk": d["sign_pk"],
            "stamp": d["stamp"], "stampVersion": d["stamp_version"], "invite": d["invite"], "addedAt": d["added_at"],
            "removedAt": d["removed_at"]}
+    if d["earlier"]:
+        out["earlier"] = d["earlier"]
     if d["label"] is not None:
         out["label"] = d["label"]
     return out
@@ -102,7 +104,8 @@ class TeamIn(BaseModel):
 def team_device(tid: str, c: Caller, stamp: str, version: int, invite: dict | None, recovery: RecoveryIn) -> dict:
     return {"team_id": tid, "device_id": c.device["id"], "user_id": c.id, "enc_pk": c.device["encPk"],
             "sign_pk": c.device["signPk"], "stamp": stamp, "stamp_version": version, "invite": invite,
-            "label": None, "added_at": time.time(), "removed_at": None, "recovery": recovery.model_dump()}
+            "label": None, "added_at": time.time(), "removed_at": None, "recovery": recovery.model_dump(),
+            "earlier": None}
 
 
 @router.post("/api/teams")
@@ -260,11 +263,13 @@ async def open_invite(conn: AsyncConnection, iid: str, c: Caller) -> tuple[dict,
         raise HTTPException(403, "this invite is for another email address than your Atlassian account's")
     if inv["fetched_by"] not in (None, c.id) or inv["key_version"] != team["key_version"]:
         raise HTTPException(409, "this invite can no longer be used; ask for a new one")
+    # A device that was removed, or whose member left, joins again like a new one: with a new invite, which the
+    # laptops check as for any join (see confirm_invite)
     device = await db.one(conn, sa.select(TD.removed_at).where(TD.team_id == team["id"],
                                                                TD.device_id == c.device["id"]))
-    if device:
-        raise HTTPException(409, "this device is already in the team" if not device["removed_at"]
-                            else "this device was removed from the team; sign in on it again to get new keys")
+    member = await db.one(conn, sa.select(TM.member).where(TM.team_id == team["id"], TM.user_id == c.id))
+    if device and not device["removed_at"] and member and member["member"]:
+        raise HTTPException(409, "this device is already in the team")
     return team, inv
 
 
@@ -300,8 +305,18 @@ async def confirm_invite(iid: str, b: ConfirmIn, c: Caller = Depends(caller)):
             raise HTTPException(409, f"the team key is at version {team['key_version']}")
         invite = {"id": inv["id"], "by": inv["by"], "emailSeal": inv["email_seal"], "keyVersion": inv["key_version"],
                   "signature": inv["signature"]}
-        await conn.execute(sa.insert(db.team_devices).values(**team_device(tid, c, b.stamp, b.stampVersion, invite,
-                                                                           b.recovery)))
+        row = team_device(tid, c, b.stamp, b.stampVersion, invite, b.recovery)
+        old = await db.one(conn, sa.select(db.team_devices).where(TD.team_id == tid, TD.device_id == c.device["id"]))
+        if old:
+            # joining again: the earlier entry stays in the history, as laptops need it to check what the device did
+            # (invites, key versions) while it was in the team; this new invite and stamp are what trust it again
+            row["earlier"] = (old["earlier"] or []) + [{
+                "stamp": old["stamp"], "stampVersion": old["stamp_version"], "invite": old["invite"],
+                "addedAt": old["added_at"], "removedAt": old["removed_at"]}]
+            await conn.execute(sa.update(db.team_devices).where(TD.team_id == tid, TD.device_id == c.device["id"])
+                               .values(**row))
+        else:
+            await conn.execute(sa.insert(db.team_devices).values(**row))
         if not (await conn.execute(sa.update(db.team_members).where(TM.team_id == tid, TM.user_id == c.id, ~TM.member)
                                    .values(member=True, joined_at=time.time()))).rowcount:
             await conn.execute(db.insert_ignore(db.team_members, team_id=tid, user_id=c.id, member=True,
