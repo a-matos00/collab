@@ -874,6 +874,7 @@ def test_the_install_line_works_with_a_servers_own_certificate(lite_world, monke
     assert f'link="${{1:-{SERVER}?pin={pin}}}"' in script
     assert f'[ "$installed" = "{join.version()}" ]' in script and "claude_pid=$!" in script and "gh_pid=$!" in script
     assert subprocess.run(["sh", "-n"], input=script, text=True).returncode == 0
+    assert 'COLLAB_CLAUDE_INSTALL="$claude_pid $claude_log"' in script
     monkeypatch.setattr(server.config.CONFIG, "spki_pin", "")
     assert join.install_command(f"{SERVER}/install.sh") == f"curl -fsSL {SERVER}/install.sh | sh"
 

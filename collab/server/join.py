@@ -22,8 +22,9 @@ HEADERS = {"referrer-policy": "no-referrer", "cache-control": "no-store", "x-rob
 
 SCRIPT = r"""#!/bin/sh
 # collab: installs what is missing (uv, Claude Code, GitHub's gh, collab) and starts it. curl -fsSL LINK | sh
-# Claude Code and gh install in the background while uv and collab do; what is there already is not touched, and
-# collab is reinstalled only when this server runs another version.
+# Claude Code and gh install in the background while uv and collab do, and Claude Code goes on downloading while
+# collab asks its questions; what is there already is not touched, and collab is reinstalled only when this server
+# runs another version.
 set -eu
 link="${1:-__LINK__}"
 case "$(uname -s)" in
@@ -62,7 +63,8 @@ install_gh() {
 claude_pid=''; gh_pid=''
 if ! command -v claude >/dev/null 2>&1; then
   printf '  %sInstalling Claude Code…%s\n' "$dim" "$off"
-  (curl -fsSL https://claude.ai/install.sh | bash) >"$tmp/claude.log" 2>&1 &
+  claude_log=$(mktemp)
+  (curl -fsSL https://claude.ai/install.sh | bash) >"$claude_log" 2>&1 &
   claude_pid=$!
 fi
 if ! command -v gh >/dev/null 2>&1; then
@@ -87,15 +89,21 @@ fi
 if [ -n "$gh_pid" ]; then
   if wait "$gh_pid"; then say "GitHub CLI"; else printf '  %sNo GitHub CLI: collab works without it, but code is not shared on GitHub%s\n' "$dim" "$off"; fi
 fi
-if [ -n "$claude_pid" ]; then
-  wait "$claude_pid" || fail "Could not install Claude Code (https://claude.ai/install.sh)" "$tmp/claude.log"
-  command -v claude >/dev/null 2>&1 || fail "Claude Code was installed but is not on PATH; open a new terminal and paste the line again"
-  say "Claude Code"
-fi
 rm -rf "$tmp"
 if [ -z "$link" ]; then
+  if [ -n "$claude_pid" ]; then
+    wait "$claude_pid" || fail "Could not install Claude Code (https://claude.ai/install.sh)" "$claude_log"
+    rm -f "$claude_log"
+    command -v claude >/dev/null 2>&1 || fail "Claude Code was installed but is not on PATH; open a new terminal and paste the line again"
+    say "Claude Code"
+  fi
   echo "collab is installed. Join with: __CLI__ join LINK"
   exit 0
+fi
+if [ -n "$claude_pid" ]; then
+  # collab asks its questions while Claude Code downloads, then waits for this process (still its child) and its log
+  COLLAB_CLAUDE_INSTALL="$claude_pid $claude_log"
+  export COLLAB_CLAUDE_INSTALL
 fi
 # piped into sh, this script's input is the download: the questions are read from the terminal
 if (exec </dev/tty) 2>/dev/null; then
