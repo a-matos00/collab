@@ -42,68 +42,104 @@ h1 { margin: 0 auto 40px; max-width: 18ch; font-size: 58px; line-height: 1.04; f
 .k { font: 12px/16px var(--mono); padding: 2px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
      background: var(--raised); color: var(--fg); }
 
-/* the product as it looks today, in the app's colours (the same as this page's), one task open with its details, chat and contexts */
+/* the product as it looks today: the app's own layout and colours, one task open with its brief, chat and people */
 .preview { --a-sunken: #07080d; --a-bg: #0b0d14; --a-panel: #11141c; --a-raised: #1a1e28; --a-line: rgba(238,240,245,.08);
-           --a-line2: rgba(238,240,245,.14); --a-text: #eef0f5; --a-muted: #a3a9b8; --a-faint: #7a8296;
-           --me: #8fa8d8; --them: #8fbf9f; --my-ai: #d9a866; --their-ai: #d98a80;
-           margin: 0 auto; max-width: 1056px; border: 1px solid var(--a-line2); border-radius: 14px; overflow: hidden;
+           --a-line2: rgba(238,240,245,.14); --a-text: #eef0f5; --a-muted: #a3a9b8; --a-faint: #7a8296; --a-hi: #74cdc3;
+           --a-soft: rgba(79,179,169,.12); --a-acc-line: rgba(79,179,169,.45);
+           --ana: #7fb0e8; --ben: #e58f86; --maya: #8cc7a1;
+           margin: 0 auto; max-width: 1120px; border: 1px solid var(--a-line2); border-radius: 14px; overflow: hidden; text-align: left;
            background: var(--a-bg); color: var(--a-text); font-size: 13px; line-height: 19px; box-shadow: 0 24px 64px rgba(0,0,0,.45); }
-.pv-top { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; background: var(--a-sunken);
-          border-bottom: 1px solid var(--a-line); }
-.pv-top b { font-weight: 500; font-size: 14px; }
-.pv-top .me { margin-left: auto; font: 12px var(--mono); color: var(--a-muted); }
-.pv-top svg { width: 15px; height: 15px; fill: none; stroke: var(--a-muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.pv-grid { display: grid; grid-template-columns: 220px 1fr 220px; height: 500px; }
-.pv-list { background: var(--a-sunken); border-right: 1px solid var(--a-line); padding: 8px; }
-.pv-new { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; margin-bottom: 8px; border: 1px dashed var(--a-line2);
-          border-radius: 8px; color: var(--a-muted); }
+.preview svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pv-top { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 20px; background: var(--a-sunken); border-bottom: 1px solid var(--a-line); }
+.pv-top b { font-weight: 500; font-size: 14px; } .pv-top b i { font: 500 14px var(--mono); font-style: normal; color: var(--accent); margin-right: 8px; }
+.pv-top .me { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--a-muted); font-size: 12px; }
+.pv-bell { position: relative; display: grid; place-items: center; width: 26px; height: 26px; color: var(--a-muted); }
+.pv-bell em { position: absolute; top: -2px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent);
+              color: var(--a-sunken); font: 600 10px/14px var(--sans); font-style: normal; text-align: center; }
+.av { --hue: var(--a-muted); position: relative; display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%;
+      background: color-mix(in srgb, var(--hue) 16%, var(--a-panel)); color: var(--hue); font-size: 10px; font-weight: 600; }
+.av.sm { width: 22px; height: 22px; font-size: 9px; }
+.av.ag { border-radius: 7px; font: 600 12px/1 var(--mono); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hue) 35%, transparent); }
+.av.ag.sm { border-radius: 6px; font-size: 11px; }
+.av.work::after { content: ''; position: absolute; inset: -3px; border-radius: 8px; border: 1.5px solid var(--accent); animation: pv-ring 2.4s cubic-bezier(.22,1,.36,1) infinite; }
+.h-ana { --hue: var(--ana); } .h-ben { --hue: var(--ben); } .h-maya { --hue: var(--maya); }
+.pv-live { position: relative; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.pv-live::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid var(--accent); animation: pv-ring 2.4s cubic-bezier(.22,1,.36,1) infinite; }
+@keyframes pv-ring { 0% { opacity: .9; transform: scale(.6); } 70%, 100% { opacity: 0; transform: scale(1.6); } }
+.pv-grid { display: grid; grid-template-columns: 232px minmax(0, 1fr) 248px; grid-template-rows: 576px; }
+.pv-list { background: var(--a-sunken); border-right: 1px solid var(--a-line); padding: 12px 8px; }
+.pv-new { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px 0 12px; margin-bottom: 12px; background: var(--a-panel);
+          border: 1px solid var(--a-line); border-radius: 8px; color: var(--a-muted); }
+.pv-new > span:not(.pv-kbd) { flex: 1; }
+.pv-kbd { font: 10px/14px var(--mono); padding: 0 4px; border: 1px solid var(--a-line2); border-bottom-width: 2px; border-radius: 4px; color: var(--a-muted); }
 .pv-pair { position: relative; padding: 7px 12px; border-radius: 8px; margin-bottom: 2px; }
 .pv-pair.on { background: var(--a-raised); }
-.pv-pair.unread::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 1px; background: var(--a-muted); }
-.pv-pair div { display: flex; justify-content: space-between; }
-.pv-pair em { font-style: normal; color: var(--accent); font-size: 12px; }
-.pv-pair span { display: block; margin-top: 2px; color: var(--a-faint); font-size: 12px; line-height: 16px; }
-.pv-view { display: grid; grid-template-rows: auto auto 1fr auto; min-width: 0; }
-.pv-head { display: flex; align-items: center; height: 44px; padding: 0 20px; border-bottom: 1px solid var(--a-line); }
-.pv-head b { font-weight: 500; font-size: 15px; }
-.pv-btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; background: var(--a-raised);
+.pv-pair.unread::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 1px; background: var(--accent); }
+.pv-pair .t { display: flex; align-items: center; gap: 8px; color: var(--a-muted); }
+.pv-pair.on .t, .pv-pair.unread .t { color: var(--a-text); } .pv-pair.unread .t { font-weight: 500; }
+.pv-pair .t span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-pair time { font-size: 11px; color: var(--a-faint); font-variant-numeric: tabular-nums; font-weight: 400; }
+.pv-pair .s { display: flex; align-items: center; gap: 8px; margin-top: 2px; font-size: 12px; line-height: 17px; color: var(--a-faint); }
+.pv-pair .s span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-pair.unread .s span:first-child { color: var(--a-muted); }
+.pv-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--a-sunken); font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; }
+.pv-view { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; overflow: hidden; }
+.pv-head { display: flex; align-items: center; gap: 12px; padding: 10px 24px; border-bottom: 1px solid var(--a-line); }
+.pv-head .ti { flex: 1; min-width: 0; } .pv-head b { display: block; font-weight: 500; font-size: 15px; line-height: 21px; }
+.pv-head small { display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 15px; color: var(--a-faint); }
+.pv-head small .on { color: var(--a-hi); }
+.pv-stack { display: flex; } .pv-stack .av { box-shadow: 0 0 0 2px var(--a-bg); } .pv-stack .av + .av { margin-left: -3px; }
+.pv-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--a-raised);
           border: 1px solid var(--a-line); font-size: 12px; white-space: nowrap; }
-.pv-head .pv-btn { margin-left: auto; }
-.pv-info { display: grid; gap: 6px; padding: 10px 20px 12px; border-bottom: 1px solid var(--a-line); font-size: 12px; color: var(--a-muted); }
-.pv-info .meta { display: flex; gap: 14px; }
-.pv-info .meta u { color: var(--a-text); text-decoration: none; }
-.pv-info p { margin: 0; color: var(--a-text); font-size: 13px; }
-.pv-chips { display: flex; gap: 6px; }
-.pv-chip { display: inline-flex; gap: 6px; height: 22px; align-items: center; padding: 0 8px; border: 1px solid var(--a-line); border-radius: 6px;
+.pv-info { display: grid; gap: 8px; padding: 10px 24px 12px; border-bottom: 1px solid var(--a-line); font-size: 12px; }
+.pv-info p { margin: 0; color: var(--a-muted); line-height: 18px; }
+.pv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pv-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--a-line); border-radius: 6px;
            background: var(--a-panel); color: var(--a-text); font-size: 11px; }
-.pv-chip i { font-style: normal; color: var(--a-faint); }
+.pv-chip svg { width: 12px; height: 12px; color: var(--a-faint); } .pv-chip i { font-style: normal; color: var(--a-faint); }
+.pv-chip.add { background: none; border-style: dashed; color: var(--a-muted); }
 .pv-chat { padding: 4px 0; overflow: hidden; }
-.pv-day { display: flex; align-items: center; gap: 12px; padding: 8px 20px 2px; color: var(--a-faint); font-size: 11px; }
+.pv-day { display: flex; align-items: center; gap: 12px; padding: 12px 24px 0; color: var(--a-faint); font-size: 11px; }
 .pv-day::before, .pv-day::after { content: ''; flex: 1; height: 1px; background: var(--a-line); }
-.pv-line { display: grid; grid-template-columns: 44px 1fr; gap: 10px; padding: 6px 20px; }
-.pv-line time { color: var(--a-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
-.pv-line b { display: block; font-weight: 500; font-size: 12px; }
-.pv-line b small { margin-left: 8px; color: var(--a-faint); font-weight: 400; font-size: 11px; }
-.pv-line p { margin: 0; }
-.pv-line code { font: 12px var(--mono); background: var(--a-raised); padding: 0 4px; border-radius: 4px; }
-.c-me { color: var(--me); } .c-them { color: var(--them); } .c-my-ai { color: var(--my-ai); } .c-their-ai { color: var(--their-ai); }
-.pv-bar { display: flex; gap: 8px; align-items: flex-end; padding: 12px 20px; border-top: 1px solid var(--a-line); }
-.pv-input { flex: 1; height: 56px; padding: 6px 12px; border: 1px solid var(--a-line2); border-radius: 8px; background: var(--a-sunken); color: var(--a-faint); }
-.pv-btns { display: grid; gap: 6px; }
-.pv-btns .pv-btn { justify-content: space-between; gap: 14px; }
-.pv-btns .primary { background: var(--a-text); border-color: var(--a-text); color: var(--a-sunken); font-weight: 500; }
-.pv-btn kbd { font: 10px/12px var(--mono); padding: 0 3px; border: 1px solid currentColor; border-radius: 3px; opacity: .6; }
-.pv-side { background: var(--a-sunken); border-left: 1px solid var(--a-line); }
-.pv-tabs { padding: 8px; border-bottom: 1px solid var(--a-line); }
-.pv-tabs span { display: block; height: 30px; line-height: 30px; text-align: center; border-radius: 8px; background: var(--a-raised); }
-.pv-ctx { padding: 8px 16px; }
-.pv-ctx b, .pv-pair div { font-weight: 400; }
-.pv-ctx + .pv-ctx { border-top: 1px solid var(--a-line); }
-.pv-ctx span { display: block; margin-top: 2px; color: var(--a-faint); font-size: 12px; line-height: 16px; }
-.pv-typing { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: middle; }
-.pv-typing i { width: 4px; height: 4px; border-radius: 50%; background: var(--my-ai); animation: blink 1.2s infinite; }
+.pv-msg { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; padding: 0 24px; margin-top: 12px; }
+.pv-msg .n { display: flex; align-items: baseline; gap: 8px; line-height: 18px; }
+.pv-msg .n b { color: var(--hue); font-weight: 500; }
+.pv-msg .n time { color: var(--a-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pv-tag { display: inline-flex; align-items: center; height: 16px; padding: 0 6px; border-radius: 8px; background: var(--a-soft); color: var(--a-hi);
+          font-size: 10px; font-weight: 500; align-self: center; }
+.pv-msg p { margin: 2px 0 0; line-height: 20px; }
+.pv-msg code { font: 12px var(--mono); background: var(--a-raised); padding: 0 4px; border-radius: 4px; }
+.pv-answer { margin-top: 6px; padding: 10px 14px; background: var(--a-panel); border: 1px solid var(--a-line); border-radius: 12px; }
+.pv-answer p { margin: 0; }
+.pv-think { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 0 24px; margin-top: 14px; }
+.pv-think div { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--a-muted); font-size: 12px; }
+.pv-think span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pv-think span b { font-weight: 500; color: var(--a-text); }
+.pv-think time { color: var(--a-faint); font-variant-numeric: tabular-nums; }
+.pv-typing { display: inline-flex; gap: 3px; flex: none; }
+.pv-typing i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: blink 1.2s infinite; }
 .pv-typing i:nth-child(2) { animation-delay: .2s; } .pv-typing i:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
+.pv-bar { padding: 8px 24px 16px; }
+.pv-composer { background: var(--a-panel); border: 1px solid var(--a-line2); border-radius: 14px; }
+.pv-composer .ph { padding: 10px 14px 2px; color: var(--a-faint); }
+.pv-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
+.pv-modes { display: inline-flex; gap: 2px; padding: 2px; background: var(--a-sunken); border: 1px solid var(--a-line); border-radius: 9px; }
+.pv-modes span { height: 22px; padding: 0 9px; border-radius: 7px; font-size: 11px; line-height: 22px; color: var(--a-muted); }
+.pv-modes .on { background: var(--a-raised); color: var(--a-text); }
+.pv-hint { flex: 1; text-align: right; font-size: 11px; color: var(--a-faint); white-space: nowrap; overflow: hidden; }
+.pv-send { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--a-raised); color: var(--a-faint); }
+.pv-side { background: var(--a-sunken); border-left: 1px solid var(--a-line); padding: 16px 12px; }
+.pv-side h4 { margin: 0; padding: 0 8px 8px; font-size: 12px; font-weight: 400; color: var(--a-muted); }
+.pv-person { padding: 2px 0 8px; }
+.pv-person > div { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 8px; font-weight: 500; }
+.pv-agents { margin-left: 21px; padding-left: 8px; border-left: 1px solid var(--a-line); }
+.pv-agent { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; column-gap: 10px; padding: 5px 8px; }
+.pv-agent div span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-agent small { display: block; font-size: 11px; line-height: 15px; color: var(--a-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-agent small.on { color: var(--a-hi); }
+.pv-invite { margin-top: 8px; padding: 12px; border: 1px dashed var(--a-line2); border-radius: 12px; }
+.pv-invite .pv-btn { justify-content: center; width: 100%; }
+@media (prefers-reduced-motion: reduce) { .av.work::after, .pv-live::after { display: none; } }
 
 footer { max-width: 1120px; margin: 0 auto; padding: 24px 32px 48px; display: flex; justify-content: space-between; gap: 16px;
          flex-wrap: wrap; color: var(--faint); font-size: 13px; line-height: 20px; border-top: 1px solid var(--line); }
@@ -186,7 +222,9 @@ footer a { color: var(--muted); text-decoration: none; }
 
 @media (prefers-reduced-motion: reduce) { .hero { animation: none; } }
 @media (max-width: 900px) {
-  .pv-grid { grid-template-columns: 1fr; height: auto; }
+  .pv-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  .pv-hint { display: none; } .pv-row { justify-content: space-between; }
+  .pv-msg, .pv-think, .pv-head, .pv-bar, .pv-day { padding-left: 16px; padding-right: 16px; }
   .pv-list, .pv-side, .pv-info { display: none; }
   .shown { padding: 80px 0 96px; }
   .feats { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(260px, 80%); overflow-x: auto;
@@ -243,39 +281,59 @@ def install_box(command: str) -> str:
 
 
 PREVIEW = """<div class="preview" aria-hidden="true">
-  <div class="pv-top"><b>collab</b><span class="me">Ana</span>
-    <svg viewBox="0 0 24 24"><path d="M10.3 21a2 2 0 0 0 3.4 0"/><path d="M3.3 15.3A1 1 0 0 0 4 17h16a1 1 0 0 0 .7-1.7C19.4 14 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.4 6-2.7 7.3"/></svg></div>
+  <div class="pv-top"><b><i>&rsaquo;</i>collab</b>
+    <span class="me"><span class="pv-bell"><svg viewBox="0 0 24 24"><path d="M10.3 21a2 2 0 0 0 3.4 0"/><path d="M3.3 15.3A1 1 0 0 0 4 17h16a1 1 0 0 0 .7-1.7C19.4 14 18 12.5 18 8A6 6 0 0 0 6 8c0 4.5-1.4 6-2.7 7.3"/></svg><em>1</em></span>
+      <span class="av sm h-ana">AN</span>Ana</span></div>
   <div class="pv-grid">
     <div class="pv-list">
-      <div class="pv-new">+ New task</div>
-      <div class="pv-pair on"><div>Refund flow</div><span>Ana, Ben, Maya</span></div>
-      <div class="pv-pair unread"><div>Billing export<em>2</em></div><span>Ana, Ben</span></div>
-      <div class="pv-pair"><div>Onboarding emails</div><span>Ana, Maya</span></div>
+      <div class="pv-new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New task</span><span class="pv-kbd">N</span></div>
+      <div class="pv-pair on"><div class="t"><span>Refund flow</span><time>14:13</time></div>
+        <div class="s"><span>Ana's AI: Yes. In refunds/partial.py…</span><i class="pv-live"></i></div></div>
+      <div class="pv-pair unread"><div class="t"><span>Billing export</span><time>13:40</time></div>
+        <div class="s"><span>Ben: CSV export is up on staging</span><span class="pv-badge">2</span></div></div>
+      <div class="pv-pair"><div class="t"><span>Onboarding emails</span><time>Wed</time></div>
+        <div class="s"><span>Maya: The copy is in the doc</span></div></div>
     </div>
     <div class="pv-view">
-      <div class="pv-head"><b>Refund flow</b><span class="pv-btn">Members</span></div>
+      <div class="pv-head"><div class="ti"><b>Refund flow</b><small>3 people · <span class="on">Ben's agent is working</span></small></div>
+        <span class="pv-stack"><span class="av sm h-ana">AN</span><span class="av sm h-ben">BE</span><span class="av sm h-maya">MA</span></span>
+        <span class="pv-btn">Invite</span></div>
       <div class="pv-info">
-        <div class="meta"><span>Created by Maya · Dec 12</span><span>Repository <u>acme/shop</u></span><span>Hide details</span></div>
         <p>Let support refund part of an order from the admin panel, and email the customer.</p>
-        <div class="pv-chips"><span class="pv-chip">refund-spec.pdf<i>84 KB</i></span><span class="pv-chip">api-notes.md<i>6 KB</i></span></div>
+        <div class="pv-chips"><span class="pv-chip"><svg viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>acme/shop</span><span class="pv-chip"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>refund-spec.pdf<i>84 KB</i></span>
+          <span class="pv-chip"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>api-notes.md<i>6 KB</i></span><span class="pv-chip add">+ Add</span></div>
       </div>
       <div class="pv-chat">
         <div class="pv-day">Today</div>
-        <div class="pv-line"><time>13:58</time><div><b class="c-them">Ben</b><p>Partial refunds are in on my side, tests pass</p></div></div>
-        <div class="pv-line"><time>14:05</time><div><b class="c-me">Ana<small>for Ana's AI</small></b><p>Does Ben's change handle cancelled orders?</p></div></div>
-        <div class="pv-line"><time>14:06</time><div><b class="c-my-ai">Ana's AI</b><p>Yes. In <code>refunds/partial.py</code> Ben's context skips
-          cancelled orders and returns 409. Maya's context still calls the old endpoint in <code>checkout.ts</code>.</p></div></div>
-        <div class="pv-line"><time>14:12</time><div><b class="c-them">Maya</b><p>Switching checkout to the new endpoint now</p></div></div>
-        <div class="pv-line"><time>14:13</time><div><b class="c-my-ai">Ana's AI<span class="pv-typing"><i></i><i></i><i></i></span></b></div></div>
+        <div class="pv-msg h-ben"><span class="av h-ben">BE</span><div><div class="n"><b>Ben</b><time>13:58</time></div>
+          <p>Partial refunds are in on my side, tests pass</p></div></div>
+        <div class="pv-msg h-ana"><span class="av h-ana">AN</span><div><div class="n"><b>Ana</b><time>14:05</time><span class="pv-tag">Ask AI</span></div>
+          <p>Does Ben's change handle cancelled orders?</p></div></div>
+        <div class="pv-msg h-ana"><span class="av ag h-ana">A</span><div><div class="n"><b>Ana's AI</b><time>14:06</time></div>
+          <div class="pv-answer"><p><b>Yes.</b> In <code>refunds/partial.py</code> Ben's context skips cancelled orders and returns 409.
+            Maya's context still calls the old endpoint in <code>checkout.ts</code>.</p></div></div></div>
+        <div class="pv-msg h-maya"><span class="av h-maya">MA</span><div><div class="n"><b>Maya</b><time>14:12</time></div>
+          <p>Switching checkout to the new endpoint now</p></div></div>
+        <div class="pv-think"><span class="av ag h-ana">A</span><div><span class="pv-typing"><i></i><i></i><i></i></span>
+          <span>Reading <b>Ben's context</b>, <b>Maya's context</b> and the spec</span><time>6s</time></div></div>
       </div>
-      <div class="pv-bar"><div class="pv-input">Message</div>
-        <div class="pv-btns"><span class="pv-btn primary">Send <kbd>Alt K</kbd></span><span class="pv-btn">Ask AI <kbd>Alt J</kbd></span></div></div>
+      <div class="pv-bar"><div class="pv-composer"><div class="ph">Message Ben and Maya</div>
+        <div class="pv-row"><span class="pv-modes"><span class="on">Message</span><span>Ask AI</span></span>
+          <span class="pv-hint">Enter sends · Alt J asks AI</span>
+          <span class="pv-send"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></span></div></div></div>
     </div>
     <div class="pv-side">
-      <div class="pv-tabs"><span>Contexts</span></div>
-      <div class="pv-ctx"><b class="c-their-ai">Partial refunds</b><span>Ben</span></div>
-      <div class="pv-ctx"><b class="c-their-ai">Checkout endpoint</b><span>Maya</span></div>
-      <div class="pv-ctx"><b class="c-my-ai">Refund emails</b><span>Ana · 2 conversations</span></div>
+      <h4>People</h4>
+      <div class="pv-person"><div><span class="av sm h-ben">BE</span>Ben</div>
+        <div class="pv-agents"><div class="pv-agent"><span class="av ag sm work h-ben">B</span><div><span>Partial refunds</span>
+          <small class="on">Working now · Edited partial.py</small></div></div></div></div>
+      <div class="pv-person"><div><span class="av sm h-maya">MA</span>Maya</div>
+        <div class="pv-agents"><div class="pv-agent"><span class="av ag sm h-maya">M</span><div><span>Checkout endpoint</span>
+          <small>Open · last update 4 min ago</small></div></div></div></div>
+      <div class="pv-person"><div><span class="av sm h-ana">AN</span>Ana</div>
+        <div class="pv-agents"><div class="pv-agent"><span class="av ag sm h-ana">A</span><div><span>Refund emails</span>
+          <small>Open · last update 12 min ago</small></div></div></div></div>
+      <div class="pv-invite"><span class="pv-btn"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Invite someone</span></div>
     </div>
   </div>
 </div>"""
