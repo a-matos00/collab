@@ -75,14 +75,6 @@ def decrypt(keys: dict[int, bytes], value, aad: str) -> bytes:
         raise DecryptError("value was tampered with or belongs elsewhere") from e
 
 
-def encrypt_text(keys, version, text: str, aad: str) -> str:
-    return encrypt(keys, version, text.encode(), aad)
-
-
-def decrypt_text(keys, value, aad: str) -> str:
-    return decrypt(keys, value, aad).decode()
-
-
 def encrypt_json(keys, version, obj, aad: str) -> str:
     return encrypt(keys, version, canonical(obj), aad)
 

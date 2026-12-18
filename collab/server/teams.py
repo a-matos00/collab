@@ -139,20 +139,6 @@ async def create_team(b: TeamIn, c: Caller = Depends(caller)):
     return view
 
 
-class TeamNameIn(BaseModel):
-    name: str
-
-
-@router.post("/api/teams/{tid}")
-async def rename_team(tid: str, b: TeamNameIn, c: Caller = Depends(caller)):
-    async with db.transaction() as conn:
-        team = await team_access(conn, tid, c, lock=True)
-        await conn.execute(sa.update(db.teams).where(db.teams.c.id == tid).values(name=b.name))
-        view = await team_view(conn, {**team, "name": b.name})
-    await notify(tid)
-    return view
-
-
 @router.get("/api/teams/{tid}/keys")
 async def team_keys(tid: str, c: Caller = Depends(caller)):
     async with db.read() as conn:
