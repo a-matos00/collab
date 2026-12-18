@@ -1333,7 +1333,13 @@ def main() -> None:
     if args[:1] and args[0] in COMMANDS:
         if args[0] != "setup" and not shutil.which("uv"):
             sys.exit("collab: uv is not installed or not on PATH")
-        command(args)
+        try:
+            command(args)
+        except local.GatewayError as e:
+            hint = ""
+            if not lite_only and (local.STATE_ROOT / LITE_PROFILE / "config.json").exists():
+                hint = f"\n(this is collab's own setup; your lite setup is collab-lite, e.g. collab-lite {args[0]})"
+            sys.exit(f"{local.CLI}: {e}{hint}")
         return
     if not shutil.which("claude") and not installing_claude:
         sys.exit("collab: Claude Code (`claude`) is not installed or not on PATH")
