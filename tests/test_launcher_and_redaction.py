@@ -133,29 +133,6 @@ def test_leaving_and_deleting_need_a_typed_yes_in_a_terminal(gateway, monkeypatc
                     ("/local/account/delete", None)]
 
 
-def test_lite_tasks_are_created_from_the_terminal(monkeypatch, capsys):
-    import local
-    calls = []
-
-    def fake_call(method, route, body=None, timeout=60):
-        calls.append((route, body))
-        if route == "/api/tasks":
-            return {"id": "t9", "name": body["name"]}
-        return {"link": "https://collab.example.com/abcdefghijkmnpqr"} if route == "/local/invites" else {}
-
-    monkeypatch.setattr(launcher, "call", fake_call)
-    monkeypatch.setattr(local, "lite", lambda: True)
-    launcher.command(["task", "new", "Refund", "flow"])
-    assert calls == [("/api/tasks", {"name": "Refund flow"}), ("/local/invites", {"task": "t9", "for": ""})]
-    out = capsys.readouterr().out
-    assert "Created task Refund flow" in out and "https://collab.example.com/abcdefghijkmnpqr" in out
-    with pytest.raises(SystemExit, match="task new NAME"):
-        launcher.command(["task"])
-    monkeypatch.setattr(local, "lite", lambda: False)
-    with pytest.raises(SystemExit, match="Jira"):
-        launcher.command(["task", "new", "x"])
-
-
 def test_unknown_commands_show_the_usage():
     with pytest.raises(SystemExit) as stopped:
         launcher.command(["team", "rename"])

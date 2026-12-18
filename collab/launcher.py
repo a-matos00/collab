@@ -19,7 +19,7 @@ LOGIN_POLL_SECONDS = 1
 MIN_CLAUDE = (2, 1, 80)
 
 COMMANDS = {"setup", "login", "logout", "status", "ui", "team", "invite", "join", "remove", "admin", "leave",
-            "account", "name", "task"}
+            "account", "name"}
 TEAM_COMMANDS = {"team", "invite", "remove", "admin", "leave"}
 SERVER_COMMANDS = {"server"}
 HELP = {"--help", "-h", "help"}
@@ -905,17 +905,6 @@ def command(args: list[str]) -> None:
     if local.lite() and (name in TEAM_COMMANDS or (name == "team" and rest)):
         sys.exit("collab: this server runs in lite mode: invites, members and leaving are per task, in the UI "
                  f"({local.CLI} ui)")
-    if name == "task":
-        if not local.lite():
-            sys.exit("collab: tasks come from the team's Jira tickets")
-        if len(rest) < 2 or rest[0] != "new":
-            sys.exit(f"{local.CLI}: create a task with: {local.CLI} task new NAME")
-        new_task(" ".join(rest[1:]))
-        out()
-        print_invite(pending_invite)
-        if open_task_page(started_task):
-            note("Its chat and Ask AI are open in your browser.")
-        return
     if name == "name" and len(rest) == 1:
         if not local.lite():
             sys.exit("collab: your name comes from your Atlassian account")
@@ -1014,11 +1003,10 @@ For a team without Atlassian or Jira, use collab-lite instead: collab-lite --hel
 
 LITE_USAGE = """collab-lite: shared Claude Code for small teams. Run it in your project folder.
 
-  collab-lite                   set this folder up and start Claude in it: the first time it asks what you
-                                are working on and makes that a task, with an invite link for a teammate
+  collab-lite                   set this folder up and start Claude in it: the first time in a folder it asks
+                                which task it is for, or a name for a new task, with an invite link for a teammate
   collab-lite LINK              join a task with an invite link, then start Claude
   collab-lite invite            an invite link for one more teammate, copied to the clipboard
-  collab-lite task new NAME     start another task
   collab-lite ui                the tasks, their chat and Ask AI, in the browser
   collab-lite status            check that everything works, and what to do when something does not
   collab-lite name NAME         change the name teammates see
