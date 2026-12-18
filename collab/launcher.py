@@ -981,15 +981,13 @@ def command(args: list[str]) -> None:
 
 USAGE = """collab: the one command of collab — run the server, set up a laptop, manage teams, start Claude Code with collab.
 
-    collab server [--lite] [--host H] [--port P] [--database URL]
+    collab server [--host H] [--port P] [--database URL]
                                                   run the collab server; the first start asks for its address
-                                                  and the Atlassian app's credentials, and creates the server key;
-                                                  --lite (first start): no Atlassian or Jira, see below
+                                                  and the Atlassian app's credentials, and creates the server key
     collab server install [same options]          the same, as a background service: it starts at boot and
                                                   restarts after a crash (systemd on Linux, launchd on macOS)
     collab server status | logs | uninstall       the service's state and address, its log, remove it
-    collab setup [--server URL]                   install or update the plugin, set the collab server, sign in;
-                                                  a lite server's URL ends in ?pin=…, as its start prints it
+    collab setup [--server URL]                   install or update the plugin, set the collab server, sign in
     collab login                                  sign in with Atlassian (opens the browser)
     collab logout
     collab status                                 who is signed in, teams, the UI address
@@ -1011,16 +1009,7 @@ USAGE = """collab: the one command of collab — run the server, set up a laptop
 Every other argument is passed to `claude` unchanged. Invite links carry the team key's secret: send them only to the
 invitee, and paste them only into `collab join` or the UI, never into a Claude conversation.
 
-Lite mode (a server started with --lite): no Atlassian sign-in and no Jira. One command does it all: run
-`collab-lite` (or `collab-lite LINK` with an invite link) in your project folder. The first time it installs and
-signs you in with a name; it asks once which task the folder belongs to (pick one, type a new name, or keep it
-private), then starts Claude linked to it. After that, plain `claude` in that folder is linked too.
-`collab-lite invite` gives a link for one more teammate; `collab-lite task new NAME` makes another task; in Claude,
-reply `new NAME` to the first prompt to make one there. `collab-lite ui` opens tasks and chat in the browser.
-
-collab-lite: the same commands, for lite mode only, kept apart from a full collab setup on the same machine:
-`collab-lite server` runs a lite server with its own settings, key and database (~/.config/collab-lite,
-~/.local/share/collab-lite), and the other commands use their own sign-in, keys and gateway (the profile "lite").
+For a team without Atlassian or Jira, use collab-lite instead: collab-lite --help.
 """
 
 LITE_USAGE = """collab-lite: shared Claude Code for small teams. Run it in your project folder.
@@ -1159,10 +1148,6 @@ def install_service(service, args: list[str], port: int, lite: bool, saved: dict
     note(f"After upgrading collab, run {service.cli} server install again to restart it with the new version.")
 
 
-def service_cli(lite_only: bool) -> str:
-    return "collab-lite" if lite_only else "collab"
-
-
 def server_command(args: list[str], lite_only: bool = False) -> None:
     from collab import https
     from collab import service as services
@@ -1173,9 +1158,7 @@ def server_command(args: list[str], lite_only: bool = False) -> None:
     action = next((a for a in args[1:] if a in services.ACTIONS), None)
     if action:
         args.remove(action)
-    lite_flag = "--lite" in args or lite_only
-    if "--lite" in args:
-        args.remove("--lite")
+    cli = "collab-lite" if lite_only else "collab"
     if lite_only:
         config.CONFIG_DIR = config.LITE_CONFIG_DIR
         config.SETTINGS_FILE = config.LITE_CONFIG_DIR / "server.env"
@@ -1188,15 +1171,14 @@ def server_command(args: list[str], lite_only: bool = False) -> None:
     for key, value in saved.items():
         os.environ.setdefault(key, value)
     asked = {}
-    if lite_flag:
+    if lite_only:
         if os.environ.get("COLLAB_PUBLIC_URL") and os.environ.get("COLLAB_MODE", "full") != "lite":
-            sys.exit("collab server: this server is set up in full mode (Atlassian and Jira); it cannot be switched "
-                     f"to lite. Its settings are in {config.SETTINGS_FILE}")
+            sys.exit("collab-lite server: this server is set up in full mode (Atlassian and Jira); it cannot be "
+                     f"switched to lite. Its settings are in {config.SETTINGS_FILE}")
         if os.environ.get("COLLAB_MODE") != "lite":
             asked["COLLAB_MODE"] = os.environ["COLLAB_MODE"] = "lite"
     lite = os.environ.get("COLLAB_MODE") == "lite"
-    service = services.Service("collab-lite-server" if lite_only else "collab-server",
-                               "collab-lite" if lite_only else "collab") if action else None
+    service = services.Service(f"{cli}-server", cli) if action else None
     if action and action != "install":
         service_command(action, service, lite)
         return
@@ -1207,13 +1189,13 @@ def server_command(args: list[str], lite_only: bool = False) -> None:
              "address run setup again, with a new invite link or the address printed below.")
     if address and address.rstrip("/") != os.environ.get("COLLAB_PUBLIC_URL"):
         if not config.secure_url(address):
-            sys.exit(f"{service_cli(lite_only)}: use an https:// address (http:// only for localhost): {address}")
+            sys.exit(f"{cli}: use an https:// address (http:// only for localhost): {address}")
         asked["COLLAB_PUBLIC_URL"] = os.environ["COLLAB_PUBLIC_URL"] = address.rstrip("/")
     if not os.environ.get("COLLAB_PUBLIC_URL"):
         if not sys.stdin.isatty():
-            sys.exit(f"{service_cli(lite_only)}: start it once in a terminal to enter the server's address, or give "
+            sys.exit(f"{cli}: start it once in a terminal to enter the server's address, or give "
                      "it with --address https://…")
-        header(f"{service_cli(lite_only)} server", "first start" + (", in lite mode: no Atlassian or Jira" if lite else ""))
+        header(f"{cli} server", "first start" + (", in lite mode: no Atlassian or Jira" if lite else ""))
         # lite: this machine's public address, which gets a Let's Encrypt certificate and short invite links
         with spinning("Looking up this machine's public address"):
             public_ip = https.public_ip() if lite else None
