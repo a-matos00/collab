@@ -449,6 +449,30 @@ def test_refresh_plugin_updates_an_old_plugin_once(monkeypatch):
     assert calls == [("plugin", "details", launcher.PLUGIN)] and stopped == [1]
 
 
+def test_claude_code_downloads_while_collab_asks_its_questions(monkeypatch, tmp_path):
+    """The one-line install hands its Claude Code download to collab, which waits for it only before the plugin."""
+    calls = []
+    monkeypatch.setattr(launcher, "claude", lambda *a, **k: calls.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(launcher, "claude_version", lambda: launcher.MIN_CLAUDE)
+    monkeypatch.setattr(launcher.shutil, "which", lambda name: f"/bin/{name}")
+    log = tmp_path / "claude.log"
+    log.write_text("Downloading…\nInstalled\n")
+    download = subprocess.Popen(["sh", "-c", "exit 0"])
+    monkeypatch.setenv("COLLAB_CLAUDE_INSTALL", f"{download.pid} {log}")
+    monkeypatch.setattr(launcher, "installing_claude", launcher.claude_download())
+    assert "COLLAB_CLAUDE_INSTALL" not in os.environ and not launcher.plugin_installed() and calls == []
+    assert launcher.prepare_claude() == "Claude Code installed" and not log.exists()
+    # just installed: the marketplace is added and the plugin installed, nothing more
+    assert [c[:2] for c in calls] == [("plugin", "marketplace"), ("plugin", "install")]
+
+    log.write_text("line\n" * 20 + "curl: (6) Could not resolve host\n")
+    failed = subprocess.Popen(["sh", "-c", "exit 1"])
+    monkeypatch.setattr(launcher, "installing_claude", (failed.pid, log))
+    with pytest.raises(SystemExit) as e:
+        launcher.prepare_claude()
+    assert "could not install Claude Code" in str(e.value) and "Could not resolve host" in str(e.value)
+
+
 def test_a_git_name_is_used_without_asking(monkeypatch, capsys):
     import local
     sent = []

@@ -63,13 +63,18 @@ def mark_plugin_current() -> None:
 
 
 def plugin_installed() -> bool:
+    if installing_claude:
+        return False  # Claude Code is still downloading: it has no plugin yet
     return plugin_current() or claude("plugin", "details", PLUGIN, check=False).returncode == 0
 
 
-def install_plugin() -> None:
+def install_plugin(fresh: bool = False) -> None:
+    """fresh: Claude Code was installed just now, so adding the marketplace reads it as it is and the plugin is new;
+    each `claude plugin` command takes a quarter of a second."""
     claude("plugin", "marketplace", "add", str(MARKETPLACE_DIR))
-    claude("plugin", "marketplace", "update", MARKETPLACE)
-    if claude("plugin", "details", PLUGIN, check=False).returncode == 0:
+    if not fresh:
+        claude("plugin", "marketplace", "update", MARKETPLACE)
+    if not fresh and claude("plugin", "details", PLUGIN, check=False).returncode == 0:
         claude("plugin", "update", PLUGIN, check=False)
     else:
         claude("plugin", "install", PLUGIN)
@@ -110,10 +115,48 @@ def version_text(v: tuple[int, ...] | None) -> str:
     return ".".join(map(str, v)) if v else "unknown"
 
 
+# Claude Code as the one-line install downloads it while collab asks its questions: the download's process (a child
+# of this one, which the install script became) and its log. None when Claude Code was there already.
+installing_claude: tuple[int, Path] | None = None
+
+
+def claude_download() -> tuple[int, Path] | None:
+    """Takes COLLAB_CLAUDE_INSTALL ("PID LOG") from the install script, so nothing started later inherits it."""
+    pid, _, log = os.environ.pop("COLLAB_CLAUDE_INSTALL", "").partition(" ")
+    return (int(pid), Path(log)) if pid.isdigit() and log else None
+
+
+def wait_for_claude() -> str | None:
+    """Waits for the Claude Code download the install script started; what to tell the developer, or SystemExit with
+    what went wrong."""
+    global installing_claude
+    if not installing_claude:
+        return None
+    pid, log = installing_claude
+    try:
+        ok = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+    except ChildProcessError:
+        ok = True  # not ours to wait for after all: whether claude is there says how it went
+    try:
+        tail = log.read_text(errors="replace").splitlines()[-15:]
+        log.unlink()
+    except OSError:
+        tail = []
+    installing_claude = None
+    if not ok:
+        sys.exit(f"{cli_name()}: could not install Claude Code (https://claude.ai/install.sh):\n"
+                 + "\n".join(f"    {line}" for line in tail))
+    if not shutil.which("claude"):
+        sys.exit(f"{cli_name()}: Claude Code was installed but is not on PATH; open a new terminal and paste the line "
+                 "again")
+    return "Claude Code installed"
+
+
 def prepare_claude() -> str | None:
     """Claude Code new enough for collab, with the collab plugin. Runs beside the first questions; returns what to
     tell the developer, or raises SystemExit with what to do."""
-    told = None
+    told = wait_for_claude()
+    fresh = told is not None  # installed just now
     found = claude_version()
     if found and found < MIN_CLAUDE:
         subprocess.run(["claude", "update"], stdin=subprocess.DEVNULL, capture_output=True, check=False)
@@ -124,7 +167,7 @@ def prepare_claude() -> str | None:
                      f"and run {cli_name()} again.")
         told = f"Updated Claude Code from {version_text(found)} to {version_text(now)}"
     try:
-        install_plugin()
+        install_plugin(fresh)
     except subprocess.CalledProcessError as e:
         sys.exit(f"{cli_name()}: Claude Code did not take the collab plugin: `{' '.join(e.cmd)}` failed:\n"
                  f"{(e.stderr or e.stdout).strip()}")
@@ -340,7 +383,8 @@ def finish_claude() -> None:
     global claude_job
     if claude_job:
         job, claude_job = claude_job, None
-        if told := job.result("Finishing the collab plugin in Claude Code"):
+        if told := job.result("Installing Claude Code" if installing_claude else
+                              "Finishing the collab plugin in Claude Code"):
             done(told)
 
 
@@ -677,6 +721,7 @@ def prepare(given: str | None = None) -> None:
     if not plugin_installed() or not local.server_url() or (
             server and local.split_pin(server)[0] != local.server_url()):
         if not interactive():
+            wait_for_claude()  # a download the install script started ends before this does
             sys.exit(f"{local.CLI}: run {local.CLI} once in a terminal to set it up")
         header(cli_name(), "joining a task" if invite else "setting up this laptop")
         answer = server or ask("Invite link, or the collab server address")
@@ -1249,6 +1294,8 @@ lite_only = False
 
 
 def main() -> None:
+    global installing_claude
+    installing_claude = claude_download()
     args = sys.argv[1:]
     if args[:1] and args[0] in SERVER_COMMANDS:
         server_command(args, lite_only)
@@ -1270,7 +1317,7 @@ def main() -> None:
         # `collab-lite LINK` or `collab-lite https://SERVER`: what the server's one-line install runs
         given = args.pop(0)
     elif args[:1] == ["join"] and len(args) == 2 and not local.server_url():
-        if not shutil.which("claude"):
+        if not shutil.which("claude") and not installing_claude:
             sys.exit("collab: Claude Code (`claude`) is not installed or not on PATH")
         prepare(args[1])
         finish_claude()
@@ -1281,7 +1328,7 @@ def main() -> None:
             sys.exit("collab: uv is not installed or not on PATH")
         command(args)
         return
-    if not shutil.which("claude"):
+    if not shutil.which("claude") and not installing_claude:
         sys.exit("collab: Claude Code (`claude`) is not installed or not on PATH")
     prepare(given)
     if local.lite():
