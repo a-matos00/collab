@@ -443,7 +443,11 @@ def lite_mode() -> None:
 
 
 def replay(tid: str, view: dict, packages: dict, keys: dict[int, bytes]) -> tuple[dict, list[str]]:
-    devices = sorted(view["devices"], key=lambda d: d["addedAt"])
+    # every time a device joined: a device that was removed, or whose member left, and joined again with a new invite
+    # has its earlier entries too. Each entry counts only at its own key version, and each key version's package
+    # replaces the roster, so a removed device is trusted again only from a new invite signed at a later version.
+    devices = sorted((e for d in view["devices"] for e in [d, *({**d, **x} for x in d.get("earlier") or [])]),
+                     key=lambda d: d["addedAt"])
     roster: dict[str, dict] = {}
     known: dict[str, dict] = {}
     for v in range(1, view["keyVersion"] + 1):

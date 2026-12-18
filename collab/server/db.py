@@ -78,6 +78,9 @@ team_devices = sa.Table(
     sa.Column("added_at", TIME, nullable=False),
     sa.Column("removed_at", TIME),
     sa.Column("recovery", sa.JSON),
+    # each earlier time the device was in the team (it was removed or left, then joined again with a new invite):
+    # [{stamp, stampVersion, invite, addedAt, removedAt}], kept so that laptops can check the team's whole history
+    sa.Column("earlier", sa.JSON),
 )
 
 team_keys = sa.Table(
