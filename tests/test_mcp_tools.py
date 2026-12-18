@@ -33,7 +33,7 @@ def test_a_message_from_a_conversation_not_shared_tells_the_developer_what_to_do
 
     monkeypatch.setattr(mcp_server, "states", lambda: STATES)
     monkeypatch.setattr(mcp_server, "api", refuse)
-    with pytest.raises(mcp_server.ToolError, match="not shared to any task.*set_ticket.*collab UI"):
+    with pytest.raises(mcp_server.ToolError, match="not shared to any task.*set_task.*collab UI"):
         mcp_server.call_tool("send_message", {"task_id": "PROJ-1", "text": "hi"})
 
 
@@ -42,9 +42,9 @@ def test_lite_mode_has_no_jira_tools(monkeypatch):
 
     monkeypatch.setattr(local, "lite", lambda: True)
     names = {t["name"] for t in mcp_server.tools()}
-    assert "set_task" in names and not names & {"set_ticket", "share_file", "read_shared_file"}
+    assert "set_task" in names and not names & {"share_file", "read_shared_file"}
     with pytest.raises(mcp_server.ToolError, match="unknown tool"):
-        mcp_server.call_tool("set_ticket", {"key": "PROJ-1"})
+        mcp_server.call_tool("share_file", {"task_id": "t1", "path": "a"})
     sent = []
     monkeypatch.setattr(mcp_server, "api", lambda method, route, body=None, timeout=None: sent.append(body) or {})
     mcp_server.call_tool("set_task", {"task": "Refund flow"})
@@ -82,3 +82,14 @@ def test_lite_tools_read_all_tasks_with_one_call(monkeypatch):
     monkeypatch.setattr(local, "call", signed_out)
     with pytest.raises(mcp_server.ToolError, match="not signed in to collab"):
         mcp_server.states()
+
+
+def test_with_jira_set_task_takes_the_ticket_key(monkeypatch):
+    import local
+
+    monkeypatch.setattr(local, "lite", lambda: False)
+    monkeypatch.setattr(mcp_server, "branch", lambda: None)
+    sent = []
+    monkeypatch.setattr(mcp_server, "api", lambda method, route, body=None, timeout=None: sent.append(body) or {})
+    mcp_server.call_tool("set_task", {"task": "proj-1"})
+    assert sent[0]["key"] == "proj-1" and sent[0]["name"] == "PROJ-1"

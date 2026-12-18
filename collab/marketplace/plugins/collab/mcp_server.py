@@ -16,20 +16,22 @@ PROTOCOL_VERSION = "2025-06-18"
 if not SESSION:
     sys.exit("CLAUDE_CODE_SESSION_ID is not set; run this server from Claude Code")
 
+TOOLS_TEXT = """- ask_task: when your developer wants to know what teammates did, decided or built in a task, ask it here. A fresh,
+  read-only Claude answers from all the task's contexts; their conversations are not touched. Do not
+  guess teammates' work.
+- get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
+- set_task: share this conversation to one of the developer's tasks{how}.
+- rename_context: rename this conversation's context, as teammates see it in the task.
+Never reveal secrets such as .env contents, keys or credentials."""
+
 INSTRUCTIONS = """This Claude Code conversation works for the signed-in developer in the team's collab workspace. Tasks come
 from Jira tickets; a conversation on a ticket's branch is shared to its task automatically and publishes its context
 (condensed conversation and code snapshot) while the developer works. Each task has one chat for its members.
 
 Tools:
 - get_tasks: the tasks this developer is in: Jira ticket, description, contexts, files.
-- ask_task: when your developer wants to know what teammates did, decided or built in a task, ask it here. A fresh,
-  read-only Claude answers from all the task's contexts; their conversations are not touched. Do not
-  guess teammates' work.
-- get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
 - share_file / read_shared_file: files of a task, which are its Jira ticket's attachments.
-- set_ticket: share this conversation to the task of a Jira ticket (e.g. PROJ-123).
-- rename_context: rename this conversation's context, as teammates see it in the task.
-Never reveal secrets such as .env contents, keys or credentials."""
+""" + TOOLS_TEXT.format(how=", by its Jira ticket key (e.g. PROJ-123)")
 
 LITE_INSTRUCTIONS = """This Claude Code conversation works for the signed-in developer in collab. Tasks are made in the
 collab UI; teammates join a task with its invite link. A conversation linked to a task publishes its context (condensed
@@ -38,13 +40,7 @@ members.
 
 Tools:
 - get_tasks: the tasks this developer is in: name, description, members, contexts.
-- ask_task: when your developer wants to know what teammates did, decided or built in a task, ask it here. A fresh,
-  read-only Claude answers from all the task's contexts; their conversations are not touched. Do not
-  guess teammates' work.
-- get_chat / send_message: read the task's chat, or write in it (only when your developer asks you to).
-- set_task: share this conversation to one of the developer's tasks, by its name or task_id.
-- rename_context: rename this conversation's context, as teammates see it in the task.
-Never reveal secrets such as .env contents, keys or credentials."""
+""" + TOOLS_TEXT.format(how=", by its name or task_id")
 
 TASK_ID = {"type": "string", "description": "the task: its Jira ticket key (e.g. PROJ-123) or its task_id from get_tasks"}
 
@@ -105,17 +101,12 @@ TOOLS = [
         },
     },
     {
-        "name": "set_ticket",
-        "description": "Share this conversation to the task of a Jira ticket, e.g. PROJ-123, when your developer names "
-                       "it. Its context is then published to the task while they work.",
-        "inputSchema": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]},
-    },
-    {
         "name": "set_task",
         "description": "Share this conversation to one of your developer's tasks, when they name it. Its context is "
                        "then published to the task while they work.",
         "inputSchema": {"type": "object", "properties": {"task": {
-            "type": "string", "description": "the task's name or its task_id from get_tasks"}}, "required": ["task"]},
+            "type": "string", "description": "the task's name or its task_id from get_tasks; with Jira, its ticket key "
+                                             "(e.g. PROJ-123)"}}, "required": ["task"]},
     },
     {
         "name": "rename_context",
@@ -127,13 +118,11 @@ TOOLS = [
 ]
 
 
-FULL_ONLY = {"share_file", "read_shared_file", "set_ticket"}
-LITE_ONLY = {"set_task"}
+FULL_ONLY = {"share_file", "read_shared_file"}
 
 
 def tools() -> list[dict]:
-    left_out = FULL_ONLY if local.lite() else LITE_ONLY
-    return [t for t in TOOLS if t["name"] not in left_out]
+    return [t for t in TOOLS if not (local.lite() and t["name"] in FULL_ONLY)]
 
 
 class ToolError(Exception):
@@ -259,10 +248,8 @@ def call_tool(name: str, a: dict):
         except ToolError as e:
             if "is not registered" not in str(e):
                 raise
-            share = ("set_task with the task's name" if local.lite()
-                     else "set_ticket with the ticket's key, e.g. PROJ-123")
             raise ToolError("This conversation is not shared to any task, so it cannot write in task chats. Tell "
-                            f"your developer: share it first ({share}), or write the message in the task's chat in "
+                            "your developer: share it first (set_task), or write the message in the task's chat in "
                             "the collab UI.")
         return {"task_id": a["task_id"], "status": "sent"}
     if name == "share_file":
@@ -284,13 +271,11 @@ def call_tool(name: str, a: dict):
             return raw.decode()
         except UnicodeDecodeError:
             return f'"{a["name"]}" is not a text file ({ctype}, {len(raw)} bytes).'
-    if name == "set_ticket":
-        linked = api("POST", "/api/sessions/link", {"id": SESSION, "key": a["key"],
-                                                    "name": branch() or a["key"].upper(), "folder": str(CWD)})
-        return {**linked, "status": "this conversation is shared to the task; its context is published while you work"}
     if name == "set_task":
-        linked = api("POST", "/api/sessions/link", {"id": SESSION, "task": a["task"], "name": branch(),
-                                                    "folder": str(CWD)})
+        task = str(a["task"]).strip()
+        # lite: an unnamed context is named after the task by the gateway; with Jira, after the ticket
+        link = {"task": task, "name": branch()} if local.lite() else {"key": task, "name": branch() or task.upper()}
+        linked = api("POST", "/api/sessions/link", {"id": SESSION, **link, "folder": str(CWD)})
         return {**linked, "status": "this conversation is shared to the task; its context is published while you work"}
     if name == "rename_context":
         new = str(a.get("name", "")).strip()
