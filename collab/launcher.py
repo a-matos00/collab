@@ -382,10 +382,10 @@ def setup(args: list[str], sign_in: bool = True) -> None:
         login()
 
 
-def login(as_step: bool = False) -> None:
+def login() -> None:
     import local
     if local.lite():
-        register(as_step)
+        register()
         return
     status = call("GET", "/local/status")
     if status["signedIn"]:
@@ -428,12 +428,7 @@ def account_name() -> str | None:
         return None
 
 
-def default_name() -> str | None:
-    """A name to suggest: git's user.name, else the full name of this computer's account."""
-    return git_name() or account_name()
-
-
-def register(as_step: bool = False) -> None:
+def register() -> None:
     """Lite: this laptop's keys are the account; teammates see it by a name. git's name is used as it is (the
     developer chose it, and their commits carry it); without one, the name is asked."""
     import local
@@ -642,7 +637,7 @@ def share_code(folder: Path, task: str) -> Path:
             access = github.wait_for_access(shared)
         if not access:
             note(f"No access to github.com/{shared} yet: it is given while the task's creator has collab running. "
-                 f"Run {local_cli()} here again then.")
+                 f"Run {cli_name()} here again then.")
             return folder
         target = folder if not any(folder.iterdir()) else folder / github.repo_name(shared.split("/")[-1])
         if target.exists() and any(target.iterdir()):
@@ -674,11 +669,6 @@ def share_code(folder: Path, task: str) -> Path:
     return folder
 
 
-def local_cli() -> str:
-    import local
-    return local.CLI
-
-
 def prepare(given: str | None = None) -> None:
     """Set up collab, sign in and join, asking in the terminal for what is missing. given: an invite link to set up
     and join with, or (lite) the server's address, as the one-line install from the server's page passes them."""
@@ -696,7 +686,7 @@ def prepare(given: str | None = None) -> None:
         setup(["--server", answer], sign_in=False)
     else:
         refresh_plugin()
-    login(as_step=interactive())
+    login()
     if invite:
         join(invite)
     elif local.lite():
@@ -942,7 +932,6 @@ def command(args: list[str]) -> None:
     elif name == "status":
         show_status()
     elif name == "ui":
-        import local
         task = option(rest, "--task") or ""
         base = local.ensure()
         url = f"{base}/open?k={local.local_token()}" + (f"&task={task}" if task else "")

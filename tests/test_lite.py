@@ -591,7 +591,7 @@ def test_the_whole_lite_flow_from_the_terminal(lite_world, monkeypatch, capsys):
     monkeypatch.setattr(local, "lite", lambda: True)
     monkeypatch.setattr(local, "base_url", lambda: "http://127.0.0.1:4100")
     monkeypatch.setattr(launcher, "interactive", lambda: True)
-    monkeypatch.setattr(launcher, "login", lambda as_step=False: None)
+    monkeypatch.setattr(launcher, "login", lambda: None)
     monkeypatch.setattr(launcher, "refresh_plugin", lambda: None)
     monkeypatch.setattr(launcher, "plugin_installed", lambda: True)
     monkeypatch.setattr(launcher, "open_task_page", lambda task: None)
