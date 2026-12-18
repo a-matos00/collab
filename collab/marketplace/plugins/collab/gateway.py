@@ -644,8 +644,7 @@ async def status():
     return {"server": gw.server, "mode": "lite" if gw.lite else "full", "profile": local.PROFILE, "port": gw.port,
             "signedIn": bool(gw.session),
             "user": (gw.session or {}).get("user"), "device": gw.device.id if gw.device else None,
-            "login": gw.login, "teams": teams, "activeTeam": active_team(teams),
-            "uiUrl": f"http://127.0.0.1:{gw.port}"}
+            "login": gw.login, "teams": teams, "activeTeam": active_team(teams)}
 
 
 def active_team(teams: list[dict]) -> str | None:
@@ -2682,7 +2681,7 @@ def main() -> None:
         gw = Gateway(server, port)
     except local.GatewayError as e:
         sys.exit(f"collab gateway: {e}")
-    local.write_private(local.GATEWAY_FILE, json.dumps({"port": port, "pid": os.getpid(), "startedAt": time.time()}))
+    local.write_private(local.GATEWAY_FILE, json.dumps({"port": port, "pid": os.getpid()}))
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
