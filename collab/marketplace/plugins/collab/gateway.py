@@ -37,7 +37,6 @@ import sync
 
 STATIC = Path(__file__).parent / "static"
 SETTINGS_FILE = local.STATE / "settings.json"
-LOCK_FILE = local.STATE / "gateway.lock"
 RECONNECT_DELAY_SECONDS = 2
 # the server writes a keepalive on an idle event stream every 20 seconds: a stream silent for longer than this is taken
 # as dead (a NAT or proxy dropped it without closing it), so events may be missed and checked views are not trusted
@@ -1286,32 +1285,31 @@ async def remove_devices(tid: str, user: str | None = None, device: str | None =
 
 
 def task_out(tid: str, t: dict) -> dict:
-    g = gw
     j = ticket_of(tid, t)
     out = {k: t[k] for k in ("id", "team", "members", "createdAt", "updatedAt")}
     out["jira"] = ({k: j.get(k) for k in ("key", "url", "summary", "description", "status", "done")}
-                   | {"assignee": g.member_of(tid, j.get("assignee"))} if j else None)
+                   | {"assignee": gw.member_of(tid, j.get("assignee"))} if j else None)
     if t.get("details"):
-        d = g.dec_json(tid, t["details"], "task", t["id"], "details", {}, t["createdBy"]) or {}
+        d = task_details(tid, t)
         out["name"], out["description"] = d.get("name") or UNREADABLE, d.get("description", "")
-        out["repo"] = d.get("repo") or g.team_repos.get(tid, "")
-        admin = g.me["id"] in ((g.teams.get(tid) or {}).get("view") or {}).get("admins", [])
+        out["repo"] = d.get("repo") or gw.team_repos.get(tid, "")
+        admin = gw.me["id"] in ((gw.teams.get(tid) or {}).get("view") or {}).get("admins", [])
         out["docs"] = [{"name": x.get("name", ""), "size": doc_size(x)} for x in d.get("docs") or []] + [
-            {"id": x["id"], "name": x["name"], "size": x["size"], "by": g.name(tid, x["by"]),
-             "removable": x["by"] == g.me["id"] or admin} for x in added_docs(tid, t)]
-        out["createdBy"] = g.name(tid, t["createdBy"])
+            {"id": x["id"], "name": x["name"], "size": x["size"], "by": gw.name(tid, x["by"]),
+             "removable": x["by"] == gw.me["id"] or admin} for x in added_docs(tid, t)]
+        out["createdBy"] = gw.name(tid, t["createdBy"])
     else:
         out["name"] = f"{j['key']} {j.get('summary', '')}".strip() if j else UNREADABLE
         out["description"] = (j or {}).get("description", "")
         creator = (j or {}).get("creator") or {}
-        by = g.member_of(tid, creator.get("id"))
-        out["createdBy"] = g.name(tid, by) if by else (creator.get("name") or g.name(tid, t["createdBy"]))
+        by = gw.member_of(tid, creator.get("id"))
+        out["createdBy"] = gw.name(tid, by) if by else (creator.get("name") or gw.name(tid, t["createdBy"]))
     proofs = t.get("proofs") or {}
-    out["agents"] = [a for a in t["agents"] if a in proofs and g.session_owner.get(a) and g.unseal(
-        tid, proofs[a], "agent", f"{t['id']}:{a}", "assign", g.session_owner[a])]
+    out["agents"] = [a for a in t["agents"] if a in proofs and gw.session_owner.get(a) and gw.unseal(
+        tid, proofs[a], "agent", f"{t['id']}:{a}", "assign", gw.session_owner[a])]
     def jira_author(x: dict) -> str:
-        member = g.member_of(tid, x["author"])
-        return g.name(tid, member) if member else x["authorName"]
+        member = gw.member_of(tid, x["author"])
+        return gw.name(tid, member) if member else x["authorName"]
 
     out["files"] = {fid: {**f, "author": jira_author(f)} for fid, f in (j or {}).get("files", {}).items()}
     out["comments"] = [{**c, "author": jira_author(c)} for c in (j or {}).get("comments", [])]
@@ -2653,7 +2651,7 @@ async def events():
 def main() -> None:
     global gw
     local.private_dir()
-    lock = LOCK_FILE.open("w")
+    lock = local.LOCK_FILE.open("w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
